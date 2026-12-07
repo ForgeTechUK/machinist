@@ -525,6 +525,37 @@ repository allows, so squash-only and rebase-only repositories work without a se
 GitHub App the control plane merges with the app's token, and otherwise with its own
 `GH_TOKEN`, so that token needs to be able to merge.
 
+A pull request a merge queue landed for the job counts as merged: when the
+queue merges its commits into a batch, merges the batch and closes this pull
+request with the `queue:merged` label, Machinist records it as merged when it
+closed (with no merge commit of its own), so the job's chip, the merged
+figures and `on_merge` follow it.
+
+The Board's Done column shows jobs that ended in the last 48 hours. **Show
+hidden** at the foot of the column brings back the older ones (the choice is
+kept in the browser); the List view always has every job.
+
+Jobs of quiet automations (`server.quiet_automations`, such as dispatch) are
+hidden from the Board and List by default; a toggle above the board shows
+them. Beside it, **Last dispatch** says when the automation that reports the
+backlog last ran, with a **Failed** pill when its newest job failed.
+
+#### The backlog on the Board
+
+A step can report the issues it has not started by leaving `backlog.json` in
+`$MACHINIST_DIR`: a JSON object with `generated_at`, `queued` and `blocked`,
+each a list of issues (`number`, `title`, `url`, and for queued ones `next`
+and `priority`; for blocked ones `reason` and `blocked_by`). The control plane
+keeps the newest backlog per repository (beside a SQLite database, so it
+survives a restart) and serves it at `GET /api/v1/backlog`.
+
+The Board shows blocked issues in a **Blocked** column with why, and ready ones
+at the foot of **Queued**, in the order they will be taken, with a **NEXT UP**
+pill on those the next run takes. **Do this next** (`POST /api/v1/backlog/next`
+with `{"repo", "number"}`, run scope) labels the issue `factory:priority` on
+GitHub and moves it to the top; the factory's dispatch takes labelled issues
+first.
+
 ### PR Steward
 
 When a watched pull request fails a CI check (for example, a compile or test failure after a

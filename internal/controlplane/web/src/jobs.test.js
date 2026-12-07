@@ -211,6 +211,26 @@ test("boardOf caps Done to the 20 most recent finished jobs while keeping Queued
   assert.equal(board.done[19].ticket.id, "d_10", "20th most recently updated finished job is last");
 });
 
+test("boardOf hides jobs that ended more than 48 hours ago unless asked to show them", () => {
+  const now = Date.UTC(2026, 11, 7, 12, 0);
+  const hoursAgo = h => new Date(now - h * 3600 * 1000).toISOString();
+  const tickets = [
+    { id: "recent", state: "done", created_at: hoursAgo(50), updated_at: hoursAgo(1) },
+    { id: "edge", state: "failed", created_at: hoursAgo(50), updated_at: hoursAgo(48) },
+    { id: "old", state: "done", created_at: hoursAgo(80), updated_at: hoursAgo(49) },
+    { id: "older", state: "cancelled", created_at: hoursAgo(90), updated_at: hoursAgo(72) },
+    { id: "queued", state: "working", created_at: hoursAgo(100), updated_at: hoursAgo(100) },
+  ];
+  const hidden = boardOf(tickets, new Set(), { showHidden: false, now });
+  assert.deepEqual(hidden.done.map(job => job.ticket.id), ["recent", "edge"], "48 hours old stays; older leaves");
+  assert.equal(hidden.doneHidden, 2);
+  assert.equal(hidden.doneTotal, 4, "doneTotal still counts every ended job");
+  assert.deepEqual(hidden.queued.map(job => job.ticket.id), ["queued"], "only Done hides; an old queued job stays");
+  const shown = boardOf(tickets, new Set(), { showHidden: true, now });
+  assert.deepEqual(shown.done.map(job => job.ticket.id), ["recent", "edge", "old", "older"]);
+  assert.equal(shown.doneHidden, 2, "still counts the older ones, so the toggle can hide them again");
+});
+
 test("ticketsPath builds board and paginated list queries with filters", () => {
   assert.equal(ticketsPath({ view: "board" }), "/api/v1/tickets?view=board&done_limit=20");
   assert.equal(ticketsPath({ view: "board", source: "linear", quick: "failed" }), "/api/v1/tickets?source=linear&state=failed&view=board&done_limit=20");
