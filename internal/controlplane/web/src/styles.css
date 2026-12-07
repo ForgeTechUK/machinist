@@ -1135,3 +1135,6 @@ body { font-size: 14px; letter-spacing: 0; font-feature-settings: normal; }
 
 /* Primary buttons: the dark primary with its own ink, square. */
 ::selection { background: color-mix(in srgb, var(--fs-primary) 30%, transparent); }
+
+/* Settings pages use the wider screen (Martyn, 7 Dec). */
+.settings-body { max-width: 1500px; }
