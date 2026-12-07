@@ -21,6 +21,7 @@ const (
 	defaultListen     = "127.0.0.1:7331"
 	defaultPreset     = "default"
 	defaultRunTimeout = 60 * time.Minute
+	defaultQuietAfter = 20 * time.Minute
 	maxConfigBytes    = 1 << 20
 	maxTokenBytes     = 8 << 10
 	// StateDir holds what Machinist writes at run time, next to the
@@ -115,10 +116,17 @@ type Server struct {
 	RunTimeout              string `yaml:"run_timeout"`
 	RetentionDays           *int   `yaml:"retention_days"`
 	CheckpointRetentionDays *int   `yaml:"checkpoint_retention_days"`
-	TLSCert                 string `yaml:"tls_cert"`
-	TLSKey                  string `yaml:"tls_key"`
-	runTimeout              time.Duration
-	configDir               string
+	// QuietAutomations are automations whose done jobs are deleted once they
+	// have been done for QuietAfter (default 20m), so a frequent automation
+	// does not fill the jobs board. Failed and cancelled jobs stay, and so
+	// does each automation's newest job.
+	QuietAutomations []string `yaml:"quiet_automations"`
+	QuietAfter       string   `yaml:"quiet_after"`
+	TLSCert          string   `yaml:"tls_cert"`
+	TLSKey           string   `yaml:"tls_key"`
+	runTimeout       time.Duration
+	quietAfter       time.Duration
+	configDir        string
 }
 
 // EffectiveDefaultPipeline returns the configured default pipeline name,
@@ -133,6 +141,9 @@ func (s Server) EffectiveDefaultPipeline() string {
 	}
 	return defaultPreset
 }
+
+// QuietAge is how long a quiet automation's done job stays on the board.
+func (s Server) QuietAge() time.Duration { return s.quietAfter }
 
 // RunDeadline is the longest one run may last.
 func (s Server) RunDeadline() time.Duration { return s.runTimeout }
@@ -581,6 +592,17 @@ func applyServerDefaults(server Server, getenv func(string) string) (Server, err
 			return Server{}, errors.New("run_timeout must be positive")
 		}
 		server.runTimeout = timeout
+	}
+	server.quietAfter = defaultQuietAfter
+	if server.QuietAfter != "" {
+		age, err := time.ParseDuration(server.QuietAfter)
+		if err != nil {
+			return Server{}, fmt.Errorf("quiet_after: %w", err)
+		}
+		if age <= 0 {
+			return Server{}, errors.New("quiet_after must be positive")
+		}
+		server.quietAfter = age
 	}
 	if server.RetentionDays != nil {
 		if *server.RetentionDays < 1 || *server.RetentionDays > MaxRetentionDays {

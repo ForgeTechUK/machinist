@@ -72,6 +72,8 @@ func TestLoadConfigReadsEveryKeyAndResolvesPaths(t *testing.T) {
   run_timeout: 15m
   retention_days: 14
   checkpoint_retention_days: 3
+  quiet_automations: [dispatch]
+  quiet_after: 30m
   tls_cert: tls.crt
   tls_key: tls.key
 
@@ -97,6 +99,9 @@ notify:
 	}
 	if server.EffectiveCheckpointRetentionDays() != 3 || server.CheckpointRetention() != 3*24*time.Hour {
 		t.Fatalf("checkpoint retention = (%d, %s)", server.EffectiveCheckpointRetentionDays(), server.CheckpointRetention())
+	}
+	if strings.Join(server.QuietAutomations, ",") != "dispatch" || server.QuietAge() != 30*time.Minute {
+		t.Fatalf("quiet = (%v, %s)", server.QuietAutomations, server.QuietAge())
 	}
 	for got, want := range map[string]string{server.Database: "data/tickets.db", server.Factory: "factory", server.TLSCert: "tls.crt", server.TLSKey: "tls.key"} {
 		if got != filepath.Join(directory, filepath.FromSlash(want)) {
@@ -133,6 +138,8 @@ func TestLoadConfigRejectsInvalidValues(t *testing.T) {
 	for _, test := range []struct{ body, want string }{
 		{"server:\n  run_timeout: soon\n", "run_timeout"},
 		{"server:\n  run_timeout: -1m\n", "run_timeout"},
+		{"server:\n  quiet_after: soon\n", "quiet_after"},
+		{"server:\n  quiet_after: 0s\n", "quiet_after"},
 		{"server:\n  retention_days: 0\n", "server.retention_days"},
 		{"server:\n  retention_days: -5\n", "server.retention_days"},
 		{"server:\n  retention_days: 3651\n", "server.retention_days"},

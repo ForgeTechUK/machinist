@@ -281,6 +281,9 @@ func diffReload(prevCfg config.Config, prevKeyHash [32]byte, prevFac *factory.Fa
 	if nextCfg.Server.EffectiveCheckpointRetentionDays() != prevCfg.Server.EffectiveCheckpointRetentionDays() {
 		changed = append(changed, fmt.Sprintf("server.checkpoint_retention_days: %d -> %d", prevCfg.Server.EffectiveCheckpointRetentionDays(), nextCfg.Server.EffectiveCheckpointRetentionDays()))
 	}
+	if strings.Join(nextCfg.Server.QuietAutomations, ",") != strings.Join(prevCfg.Server.QuietAutomations, ",") || nextCfg.Server.QuietAge() != prevCfg.Server.QuietAge() {
+		changed = append(changed, fmt.Sprintf("server.quiet_automations: %v after %s", nextCfg.Server.QuietAutomations, nextCfg.Server.QuietAge()))
+	}
 	if nextCfg.GitHub.Handle != prevCfg.GitHub.Handle {
 		changed = append(changed, fmt.Sprintf("github.handle: %s -> %s", prevCfg.GitHub.Handle, nextCfg.GitHub.Handle))
 	}

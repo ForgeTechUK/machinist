@@ -813,6 +813,31 @@ func (s *Server) pruneRunBlobsOnce(ctx context.Context) {
 	}
 }
 
+// runQuietPrune deletes the done jobs of the quiet automations
+// (server.quiet_automations) once they are older than server.quiet_after.
+func (s *Server) runQuietPrune(ctx context.Context) {
+	if s.store == nil {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		serverCfg := s.state().config.Server
+		if n, err := s.store.PruneQuietJobs(ctx, serverCfg.QuietAutomations, serverCfg.QuietAge()); err != nil {
+			if ctx.Err() == nil && s.log != nil {
+				fmt.Fprintf(s.log, "machinist: quiet automation prune failed: %v\n", err)
+			}
+		} else if n > 0 && s.log != nil {
+			fmt.Fprintf(s.log, "machinist: removed %d done jobs of quiet automations\n", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *Server) runRetentionPrune(ctx context.Context) {
 	if s.store == nil {
 		return

@@ -48,6 +48,8 @@ server:
   run_timeout: 60m
   # retention_days: 30
   # checkpoint_retention_days: 7
+  # quiet_automations: [dispatch]
+  # quiet_after: 20m
   # tls_cert: /etc/machinist/tls.crt
   # tls_key: /etc/machinist/tls.key
 
@@ -81,6 +83,7 @@ github:
 | `run_timeout` | The deadline for one run, when its pipeline sets none |
 | `retention_days` | Days to keep finished run activity events, saved patches, and progress rows for inactive tickets (`1` to `3650`, default `30`). Pruned hourly on the control plane leader while preserving tickets, runs, stages, and active jobs (`working`, `waiting`, `pr_ready`) |
 | `checkpoint_retention_days` | Days to keep workspace checkpoints for terminal/non-waiting tickets (`1` to `3650`, default `7`). Superseded checkpoints are also cleaned up immediately when a ticket finishes, cancels, or a newer run succeeds; active `waiting` gates and resumable active jobs are never pruned |
+| `quiet_automations`, `quiet_after` | Automations whose `done` jobs are deleted once they have been done for `quiet_after` (default `20m`), so a frequent automation doesn't fill the jobs board. Failed and cancelled jobs stay, and so does each automation's newest job |
 | `tls_cert`, `tls_key` | Serve HTTPS, and mark the sign-in cookie Secure |
 | `auth.github.enabled` | Turn on GitHub OAuth sign-in for people. Needs `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` in the environment |
 | `auth.disable_token_signin` | Turn off token sign-in at `POST /api/v1/session`. Defaults to `true` when `auth.github.enabled` is `true`, and `false` otherwise |
