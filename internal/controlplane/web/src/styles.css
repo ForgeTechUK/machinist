@@ -1100,9 +1100,11 @@ body { font-size: 14px; letter-spacing: 0; font-feature-settings: normal; }
 .app-sidebar .nav-item:hover { background: var(--fs-rail-rule); color: var(--fs-rail-ink); }
 .app-sidebar .nav-item-active { background: var(--fs-rail-rule); color: var(--fs-rail-ink); }
 
-.brand { align-items: flex-end; gap: 8px; }
-.brand-lockup { display: block; height: 22px; width: auto; }
-.brand-caption { color: var(--muted-foreground); font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; padding-bottom: 3px; }
+/* The rail is the design system's 248px, so the Factory lock-up sits at 29px type, the
+   smallest a product lock-up may be used (brand/README.md): 6.89em wide, so 200px. */
+@media (min-width: 768px) { .app-sidebar { width: 248px; } }
+.brand { padding: 6px 8px 18px; }
+.brand-lockup { display: block; width: 200px; height: auto; }
 
 /* Primary buttons: the dark primary with its own ink, square. */
 ::selection { background: color-mix(in srgb, var(--fs-primary) 30%, transparent); }
