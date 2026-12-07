@@ -5,7 +5,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -69,30 +68,11 @@ func TestNewRejectsAGitHubAppItCannotUse(t *testing.T) {
 	}
 }
 
-func TestNewRejectsAStepThatCouldOutliveAnAppToken(t *testing.T) {
-	preset := func(timeout time.Duration, steps ...time.Duration) *factory.Factory {
-		loaded := factory.Preset{Name: "default", Timeout: timeout}
-		for index, step := range steps {
-			loaded.Steps = append(loaded.Steps, runner.Step{Name: fmt.Sprintf("step%d", index+1), Run: "true", TimeoutMillis: step.Milliseconds()})
-		}
-		return &factory.Factory{Presets: map[string]factory.Preset{"default": loaded}}
-	}
-	for _, test := range []struct {
-		name       string
-		runTimeout string
-		loaded     *factory.Factory
-		want       string
-	}{
-		{"a step with no timeout gets the whole run_timeout", "2h", testFactory(), `pipeline "default" step "work" may run 2h0m0s (run_timeout)`},
-		{"a step with no timeout gets the whole preset timeout", "", preset(90*time.Minute, 0), `pipeline "default" step "step1" may run 1h30m0s (the pipeline's timeout)`},
-		{"a step timeout longer than a token", "", preset(3*time.Hour, 30*time.Minute, 2*time.Hour), `pipeline "default" step "step2" may run 2h0m0s (its own timeout)`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := New(appConfig(t, test.runTimeout), nil, test.loaded, "v", io.Discard)
-			if err == nil || !strings.Contains(err.Error(), test.want) || !strings.Contains(err.Error(), "GitHub App tokens last 1h0m0s") {
-				t.Fatalf("error = %v, want %q", err, test.want)
-			}
-		})
+func TestNewAcceptsAStepLongerThanOneAppToken(t *testing.T) {
+	loaded := &factory.Factory{Presets: map[string]factory.Preset{"default": {Name: "default", Timeout: 3 * time.Hour,
+		Steps: []runner.Step{{Name: "long", Run: "true", TimeoutMillis: (2 * time.Hour).Milliseconds()}}}}}
+	if _, err := New(appConfig(t, ""), nil, loaded, "v", io.Discard); err != nil {
+		t.Fatalf("a two-hour step was refused: %v", err)
 	}
 }
 

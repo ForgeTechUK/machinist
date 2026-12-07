@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/owainlewis/machinist/internal/factory"
 	"github.com/owainlewis/machinist/internal/protocol"
@@ -17,20 +16,6 @@ import (
 	"github.com/owainlewis/machinist/internal/ship"
 	"github.com/owainlewis/machinist/internal/tickets"
 )
-
-func TestStepsFitInATokenSkipsTriggers(t *testing.T) {
-	preset := factory.Preset{
-		Name:    "release",
-		Timeout: 2 * time.Hour,
-		Steps: []runner.Step{
-			{Name: "build", Run: "build.sh", TimeoutMillis: (30 * time.Minute).Milliseconds()},
-			{Name: "trigger-deploy", Trigger: &runner.Trigger{Preset: "deploy", Vars: map[string]string{"environment": "staging"}}},
-		},
-	}
-	if err := stepsFitInAToken("release", preset, 2*time.Hour); err != nil {
-		t.Fatalf("stepsFitInAToken rejected preset with trigger step: %v", err)
-	}
-}
 
 func TestPresetsEqualComparesTriggerValues(t *testing.T) {
 	makePreset := func(trigger *runner.Trigger) factory.Preset {

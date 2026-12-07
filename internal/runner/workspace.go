@@ -196,6 +196,11 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 	}
 	// Every step appends to one event log, so the sequence numbers stay
 	// continuous for the whole run.
+	keeper, environment, err := newTokenKeeper(request, runDirectory, workspace.Environment)
+	if err != nil {
+		return RunResult{State: StateFailed, Error: fmt.Sprintf("keep the GitHub token: %v", err)}
+	}
+	workspace.Environment = environment
 	log, err := newEventLogForSteps(filepath.Join(runDirectory, "events.jsonl"), len(request.Steps))
 	if err != nil {
 		return RunResult{State: StateFailed, Error: err.Error()}
@@ -327,9 +332,13 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			continue
 		}
 		workspace.Environment = freshToken(ctx, request, workspace.Environment)
+		keeper.started(workspace.Environment)
 		beforeResult, _ := readControlFile(workspace.Control, "result.md")
 		stderr := &lastLine{}
+		refreshing, stopRefreshing := context.WithCancel(ctx)
+		go keeper.keepFresh(refreshing)
 		result, err := runStep(ctx, request, step, workspace, dataDirectory, log, time.Until(deadline), stderr)
+		stopRefreshing()
 		if result.State == "" {
 			result.State = StateFailed
 		}

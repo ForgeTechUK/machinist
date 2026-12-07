@@ -320,19 +320,6 @@ func TestReloadRejectsInvalidConfigOrFactoryAndKeepsPreviousState(t *testing.T) 
 		assertUnchanged(t)
 	})
 
-	t.Run("github app rejects step longer than token lifetime", func(t *testing.T) {
-		keyPath := writeAppKey(t)
-		writeFile(t, rf.configPath, "server:\n  listen: 127.0.0.1:0\n  database: .machinist/tickets.db\n  factory: factory\n  run_timeout: 2h\n\ngithub:\n  handle: machinist-bot\n  repositories:\n    - owner/alpha\n  app:\n    id: 7\n    private_key_file: "+keyPath+"\n")
-		t.Cleanup(func() { writeFile(t, rf.configPath, string(origConfig)) })
-		status, _, errMsg := rf.postReload(t, rf.token)
-		if status != http.StatusBadRequest || !strings.Contains(errMsg, "GitHub App tokens last") {
-			t.Fatalf("status = %d, err = %q", status, errMsg)
-		}
-		if rf.server.state().app != nil {
-			t.Fatal("failed reload mutated server.app")
-		}
-		assertUnchanged(t)
-	})
 }
 
 func TestReloadNamesRestartRequiredSettingsAndDoesNotApplyThem(t *testing.T) {

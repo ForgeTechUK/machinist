@@ -19,7 +19,7 @@ func GitHubEnvironment(token, repository string) ([]string, error) {
 		}
 	}
 	// A reset entry prevents falling back to broader credentials from user config.
-	helper := `!f() { test "$1" = get || exit 0; protocol= host= path=; while IFS= read -r line; do case "$line" in protocol=*) protocol=${line#protocol=} ;; host=*) host=${line#host=} ;; path=*) path=${line#path=} ;; esac; done; test "$protocol" = https && test "$host" = github.com && { test "$path" = "$MACHINIST_GITHUB_REPOSITORY" || test "$path" = "$MACHINIST_GITHUB_REPOSITORY.git"; } || exit 1; printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN"; }; f`
+	helper := `!f() { test "$1" = get || exit 0; protocol= host= path=; while IFS= read -r line; do case "$line" in protocol=*) protocol=${line#protocol=} ;; host=*) host=${line#host=} ;; path=*) path=${line#path=} ;; esac; done; test "$protocol" = https && test "$host" = github.com && { test "$path" = "$MACHINIST_GITHUB_REPOSITORY" || test "$path" = "$MACHINIST_GITHUB_REPOSITORY.git"; } || exit 1; t=$GH_TOKEN; test -n "$MACHINIST_GITHUB_TOKEN_FILE" && test -r "$MACHINIST_GITHUB_TOKEN_FILE" && t=$(cat "$MACHINIST_GITHUB_TOKEN_FILE"); printf 'username=x-access-token\npassword=%s\n' "$t"; }; f`
 	settings := [][2]string{
 		{"credential.helper", ""}, {"credential.helper", helper}, {"credential.https://github.com.helper", ""}, {"credential.https://github.com.helper", helper}, {"credential.useHttpPath", "true"},
 		{"http.extraHeader", ""}, {"http.https://github.com/.extraHeader", ""},
