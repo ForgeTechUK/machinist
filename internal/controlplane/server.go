@@ -58,6 +58,8 @@ type Server struct {
 	log      io.Writer
 	// backlog is the latest work waiting to become jobs, per repository.
 	backlog *backlogs
+	// credit is each runner's last word on its harnesses' credit, by name.
+	credit sync.Map
 	// linear takes work from Linear, when it is on.
 	linear        *sources.Poller
 	linearChanged chan struct{}

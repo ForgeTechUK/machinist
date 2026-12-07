@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { backlogLink, backlogOf, lastDispatch, runningByHarness, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -333,4 +333,19 @@ test("runningByHarness counts the agents running now on each harness, busiest fi
     { jobs: [{ running_agent: { name: "refactor", harness: "pi" } }] },
     {},
   ]), [{ harness: "pi", count: 2 }, { harness: "claude", count: 1 }]);
+});
+
+test("creditOf lists each harness out of credit, soonest back first, and the reduced slots", () => {
+  const now = Date.parse("2026-12-07T21:00:00Z");
+  const credit = creditOf([
+    { name: "devvm", out: { agy: "2026-12-08T04:00:00Z", claude: "2026-12-07T23:00:00Z", old: "2026-12-07T20:00:00Z" }, reduced: 2 },
+    { name: "other", out: { claude: "2026-12-07T23:30:00Z", "": "x", codex: "never" } },
+    { name: "idle" },
+  ], now);
+  assert.deepEqual(credit.out.map(({ harness, until }) => [harness, new Date(until).toISOString()]), [
+    ["claude", "2026-12-07T23:30:00.000Z"],
+    ["agy", "2026-12-08T04:00:00.000Z"],
+  ]);
+  assert.equal(credit.reduced, 2);
+  assert.deepEqual(creditOf(null, now), { out: [], reduced: 0 });
 });

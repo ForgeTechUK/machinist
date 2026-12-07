@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"regexp"
+	"time"
 )
 
 var validControlFileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -29,6 +30,12 @@ type PollRequest struct {
 	Probed bool   `json:"probed,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	Slots  int    `json:"slots,omitempty"`
+	// Out names the harnesses out of credit on this runner's machine, with
+	// when each comes back.
+	Out map[string]time.Time `json:"out,omitempty"`
+	// Reduced is the slots the runner takes work for while the harnesses its
+	// config names are all out, when it is running reduced now.
+	Reduced int `json:"reduced,omitempty"`
 }
 
 type HeartbeatResponse struct {

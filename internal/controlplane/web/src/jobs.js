@@ -391,3 +391,23 @@ export function runningByHarness(runners = []) {
   }
   return [...counts].map(([harness, count]) => ({ harness, count })).sort((a, b) => b.count - a.count || a.harness.localeCompare(b.harness));
 }
+
+// creditOf reads what the runners said about their harnesses' credit: each
+// harness out of credit with the latest time it comes back on any runner
+// (soonest back first), and the reduced slots when a runner is down to them.
+export function creditOf(runners = [], now = Date.now()) {
+  const out = new Map();
+  let reduced = 0;
+  for (const runner of runners || []) {
+    for (const [harness, until] of Object.entries(runner?.out || {})) {
+      const at = Date.parse(until);
+      if (!harness || !Number.isFinite(at) || at <= now) continue;
+      out.set(harness, Math.max(out.get(harness) || 0, at));
+    }
+    if (Number.isInteger(runner?.reduced) && runner.reduced > 0) reduced += runner.reduced;
+  }
+  return {
+    out: [...out].map(([harness, until]) => ({ harness, until })).sort((a, b) => a.until - b.until || a.harness.localeCompare(b.harness)),
+    reduced,
+  };
+}

@@ -303,3 +303,67 @@ printf '{"type":"result","num_turns":1,"total_cost_usd":0.42,"usage":{"input_tok
 		t.Fatalf("usage.json = %+v", usage)
 	}
 }
+
+func TestAgentRunsTheNextChoiceWhenAHarnessIsOutOfCredit(t *testing.T) {
+	control := t.TempDir()
+	bin := t.TempDir()
+	seatDir := t.TempDir()
+	calls := filepath.Join(t.TempDir(), "calls")
+	script := func(name, body string) string {
+		path := filepath.Join(bin, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+name+" >> "+calls+"\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	claude := script("claude-out", "echo 'Claude AI usage limit reached|4102444800' >&2\nexit 1\n")
+	script("agy", "exit 0\n")
+	for path, body := range map[string]string{
+		"agents/review.md": "---\nharness: claude\nmodel: opus\ncommand: " + claude + "\nfallback:\n  - harness: agy\n    model: gemini-4-neon-high\n---\nReview it.\n",
+		"prompt.md":        "Review the toast.",
+	} {
+		full := filepath.Join(control, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MACHINIST_DIR", control)
+	t.Setenv("MACHINIST_HARNESS", "")
+	t.Setenv("MACHINIST_MODEL", "")
+	t.Setenv(harness.SeatDirEnv, seatDir)
+	t.Setenv(harness.SeatsEnv, "")
+
+	var stdout, stderr bytes.Buffer
+	code := Execute(t.Context(), []string{"agent", "review"}, strings.NewReader(""), &stdout, &stderr, "test")
+	if code != 0 {
+		t.Fatalf("code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	ran, _ := os.ReadFile(calls)
+	if string(ran) != "claude-out\nagy\n" {
+		t.Fatalf("ran %q; want claude, then agy once claude was out", ran)
+	}
+	if !strings.Contains(stdout.String(), "claude is out of credit until") || !strings.Contains(stdout.String(), "◆ agent review on agy gemini-4-neon-high") {
+		t.Fatalf("stdout:\n%s", stdout.String())
+	}
+	// The reset it gave is years off, so the mark is capped at eight days.
+	if until, out := harness.OutUntil(seatDir, "claude"); !out || until.Before(time.Now().Add(7*24*time.Hour)) || until.After(time.Now().Add(8*24*time.Hour+time.Minute)) {
+		t.Fatalf("claude marked out until %v, %v", until, out)
+	}
+
+	// A plain failure still fails the step, and marks nothing out.
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\necho 'tests failed' >&2\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fresh := t.TempDir()
+	t.Setenv(harness.SeatDirEnv, fresh)
+	if code := Execute(t.Context(), []string{"agent", "review"}, strings.NewReader(""), &stdout, &stderr, "test"); code != 3 {
+		t.Fatalf("a plain failure exits %d; want 3", code)
+	}
+	if len(harness.OutNow(fresh)) != 0 {
+		t.Fatal("a plain failure marked a harness out")
+	}
+}

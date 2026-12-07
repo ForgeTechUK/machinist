@@ -33,18 +33,18 @@ func TestChooseFallsBackWhenEverySeatIsTakenAndWaitsWhenNothingIsFree(t *testing
 	}
 	dir := t.TempDir()
 	seats := Seats{"pi": 1}
-	first, seat, err := agent.Choose(t.Context(), seats, dir, nil)
+	first, seat, err := agent.Choose(t.Context(), seats, dir, nil, nil)
 	if err != nil || first.Harness != "pi" || first.Model != "qwen" || seat == nil {
 		t.Fatalf("first = %+v, seat %v, err %v", first, seat, err)
 	}
-	second, other, err := agent.Choose(t.Context(), seats, dir, nil)
+	second, other, err := agent.Choose(t.Context(), seats, dir, nil, nil)
 	if err != nil || second.Harness != "claude" || second.Model != "sonnet" || other != nil {
 		t.Fatalf("second = %+v, err %v", second, err)
 	}
 
 	// With the fallback limited too, the next one waits until a seat frees.
 	seats["claude"] = 1
-	held, claudeSeat, _ := agent.Choose(t.Context(), seats, dir, nil)
+	held, claudeSeat, _ := agent.Choose(t.Context(), seats, dir, nil, nil)
 	if held.Harness != "claude" || claudeSeat == nil {
 		t.Fatalf("held = %+v", held)
 	}
@@ -55,7 +55,7 @@ func TestChooseFallsBackWhenEverySeatIsTakenAndWaitsWhenNothingIsFree(t *testing
 		time.Sleep(50 * time.Millisecond)
 		seat.Release()
 	}()
-	third, thirdSeat, err := agent.Choose(t.Context(), seats, dir, func(Agent) { waited = true })
+	third, thirdSeat, err := agent.Choose(t.Context(), seats, dir, func(Agent) { waited = true }, nil)
 	if err != nil || third.Harness != "pi" || !waited {
 		t.Fatalf("third = %+v, waited %v, err %v", third, waited, err)
 	}

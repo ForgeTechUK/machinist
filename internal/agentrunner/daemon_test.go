@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
+	"github.com/owainlewis/machinist/internal/harness"
 	"github.com/owainlewis/machinist/internal/protocol"
 	"github.com/owainlewis/machinist/internal/runner"
 )
@@ -939,4 +940,82 @@ func TestRetryBoundsAndNonRetryableErrors(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDaemonTakesWorkForItsReducedSlotsWhileItsPaidHarnessesAreOut(t *testing.T) {
+	seatDir := t.TempDir()
+	t.Setenv(harness.SeatDirEnv, seatDir)
+	for _, name := range []string{"claude", "agy"} {
+		if err := harness.MarkOut(seatDir, name, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	third := "run_0123456789abcdef01234569"
+	plane := newFakeControlPlane(fixtureRun, "run_0123456789abcdef01234568", third)
+	release := make(chan struct{})
+	running := atomic.Int64{}
+	server := httptest.NewServer(plane)
+	t.Cleanup(server.Close)
+	daemon := &Daemon{
+		config: config.Runner{DataDirectory: t.TempDir(), Slots: 3,
+			Reduce: config.Reduce{WhenOut: []string{"claude", "agy"}, Slots: 1}},
+		client: NewClient(server.URL, "runner-token"),
+		executor: executorFunc(func(ctx context.Context, _ runner.RunRequest) runner.RunResult {
+			running.Add(1)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return runner.RunResult{State: runner.StateSucceeded}
+		}),
+		log:               io.Discard,
+		pollInterval:      5 * time.Millisecond,
+		heartbeatInterval: 5 * time.Millisecond,
+		eventInterval:     5 * time.Millisecond,
+		retryInterval:     5 * time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	finished := make(chan struct{})
+	go func() { _ = daemon.Run(ctx); close(finished) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(10 * time.Second):
+			t.Error("daemon did not stop")
+		}
+	})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for running.Load() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("running = %d", running.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := running.Load(); got != 1 {
+		t.Fatalf("running = %d while claude and agy are out; want the 1 reduced slot", got)
+	}
+
+	// Credit comes back: the other slots take work again.
+	if err := harness.MarkOut(seatDir, "agy", time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for running.Load() != 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("running = %d after agy came back", running.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	plane.mu.Lock()
+	out := plane.poll.Out
+	plane.mu.Unlock()
+	if _, ok := out["claude"]; !ok {
+		t.Fatalf("the poll said out = %v; want claude still out", out)
+	}
+	close(release)
+	for range 3 {
+		waitDone(t, plane)
+	}
 }

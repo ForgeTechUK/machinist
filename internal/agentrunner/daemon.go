@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +53,11 @@ type Daemon struct {
 	// installed is the harnesses a local runner found on PATH at start, or
 	// nil when it did not look.
 	installed []string
+	// busy counts the slots running work, for the reduced mode.
+	busy atomic.Int32
+	// reduced is set while the runner takes work for config.Reduce.Slots
+	// only, so the log says so once each way.
+	reduced atomic.Bool
 }
 
 type harnessProber interface {
@@ -137,12 +143,22 @@ func (d *Daemon) serveSlot(ctx context.Context) {
 	wait := d.pollInterval
 	for ctx.Err() == nil {
 		var request runner.RunRequest
+		out := harness.OutNow(os.Getenv(harness.SeatDirEnv))
+		reducedTo := d.reducedSlots(out)
+		// A slot counts as busy from before it polls, so slots polling at
+		// once can't overshoot the reduced count.
+		if !d.claimSlot(reducedTo) {
+			sleep(ctx, d.pollInterval)
+			continue
+		}
 		poll := protocol.PollRequest{
 			Harnesses: append(d.config.Harnesses(), d.installed...),
 			Labels:    d.config.Labels,
 			Probed:    d.installed != nil,
 			Kind:      d.config.Kind(),
 			Slots:     d.config.Slots,
+			Out:       out,
+			Reduced:   reducedTo,
 		}
 		err := d.client.Post(ctx, "/api/v1/runners/poll", poll, &request)
 		if rejectedToken(err) {
@@ -153,6 +169,7 @@ func (d *Daemon) serveSlot(ctx context.Context) {
 			if d.maxBackoff > 0 {
 				wait = min(wait, d.maxBackoff)
 			}
+			d.busy.Add(-1)
 			sleep(ctx, wait)
 			continue
 		}
@@ -164,11 +181,52 @@ func (d *Daemon) serveSlot(ctx context.Context) {
 			fmt.Fprintf(d.log, "machinist: runner poll: %v\n", err)
 		}
 		if err != nil || request.RunID == "" {
+			d.busy.Add(-1)
 			sleep(ctx, d.pollInterval)
 			continue
 		}
 		d.handle(ctx, request)
+		d.busy.Add(-1)
 	}
+}
+
+// claimSlot counts this slot busy, unless limit (when above 0) slots are
+// already busy.
+func (d *Daemon) claimSlot(limit int) bool {
+	for {
+		busy := d.busy.Load()
+		if limit > 0 && int(busy) >= limit {
+			return false
+		}
+		if d.busy.CompareAndSwap(busy, busy+1) {
+			return true
+		}
+	}
+}
+
+// reducedSlots is how many slots the runner takes work for now: the reduced
+// count while every harness config.Reduce names is out of credit, or 0 for
+// all of them.
+func (d *Daemon) reducedSlots(out map[string]time.Time) int {
+	reduce := d.config.Reduce
+	allOut := reduce.Slots > 0 && len(reduce.WhenOut) > 0
+	for _, name := range reduce.WhenOut {
+		if _, ok := out[name]; !ok {
+			allOut = false
+		}
+	}
+	if allOut != d.reduced.Swap(allOut) {
+		if allOut {
+			fmt.Fprintf(d.log, "machinist: %s out of credit (%s); taking work for %d of %d slots until one comes back\n",
+				strings.Join(reduce.WhenOut, " and "), harness.OutLine(out), reduce.Slots, d.config.Slots)
+		} else {
+			fmt.Fprintf(d.log, "machinist: credit is back; taking work for all %d slots\n", d.config.Slots)
+		}
+	}
+	if allOut {
+		return reduce.Slots
+	}
+	return 0
 }
 
 // rejectedToken reports whether the control plane refused the runner's token.

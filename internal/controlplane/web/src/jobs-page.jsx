@@ -8,7 +8,7 @@ import { HarnessMark } from "./harness-mark.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
-  backlogLink, backlogOf, lastDispatch, runningByHarness, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
+  backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
   mergeGateRisk, newestFirst, orderSources, paginationOf, quickCounts, quickFilters, runningJobs,
   showsBacklog, sourceLabel, sourcesOf, ticketsPath,
 } from "./jobs.js";
@@ -448,6 +448,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
   const progress = runningJobs(runners);
   const running = new Set(progress.keys());
   const perHarness = runningByHarness(runners);
+  const credit = creditOf(runners);
 
   function choose(next) {
     setView(next);
@@ -532,6 +533,10 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     <header className="page-head">
       <div className="page-head-title">
         <h1>Jobs</h1>
+        {credit.out.length > 0 && <span className="credit-out" aria-label="Harnesses out of credit">
+          {credit.out.map(({ harness, until }) => <span key={harness} className="credit-out-pill" data-harness={harness} title={`${harness} is out of credit; steps run on their next choice until it resets`}><HarnessMark harness={harness} className="agent-badge-mark" />{harness} out until {new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>)}
+          {credit.reduced > 0 && <span className="credit-out-pill credit-reduced" title="Every paid harness is out, so the runners take less work until one comes back">{credit.reduced} slot{credit.reduced === 1 ? "" : "s"} only</span>}
+        </span>}
         {perHarness.length > 0 && <span className="running-harnesses" aria-label="Agents running now, by harness">
           {perHarness.map(({ harness, count }) => <span key={harness} className="running-harness" data-harness={harness} title={`${count} ${harness} agent${count === 1 ? "" : "s"} running`}><HarnessMark harness={harness} className="agent-badge-mark" />{harness}<b>{count}</b></span>)}
         </span>}

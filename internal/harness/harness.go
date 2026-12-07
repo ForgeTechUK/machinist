@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/owainlewis/machinist/internal/protocol"
 )
@@ -245,15 +246,28 @@ type Formatter func(r io.Reader, w io.Writer, cwd string) (*Usage, error)
 // its stderr through. It adds the reported usage to usagePath, when the agent
 // reported any and usagePath is set, and returns the command's exit code.
 func Run(ctx context.Context, format Formatter, command []string, stdin io.Reader, stdout, stderr io.Writer, usagePath string) (int, error) {
+	return RunTail(ctx, format, command, stdin, stdout, stderr, usagePath, nil)
+}
+
+// RunTail is Run that also keeps the end of what the agent printed, on stdout
+// and stderr as it came, in tail, so the caller can read why it stopped.
+func RunTail(ctx context.Context, format Formatter, command []string, stdin io.Reader, stdout, stderr io.Writer, usagePath string, tail *Tail) (int, error) {
 	if len(command) == 0 {
 		return 2, errors.New("name the agent command after --")
 	}
 	process := exec.CommandContext(ctx, command[0], command[1:]...)
 	process.Stdin = stdin
 	process.Stderr = stderr
-	output, err := process.StdoutPipe()
+	if tail != nil {
+		process.Stderr = io.MultiWriter(stderr, tail)
+	}
+	pipe, err := process.StdoutPipe()
 	if err != nil {
 		return 1, err
+	}
+	var output io.Reader = pipe
+	if tail != nil {
+		output = io.TeeReader(pipe, tail)
 	}
 	if err := process.Start(); err != nil {
 		return 127, err
@@ -278,4 +292,30 @@ func Run(ctx context.Context, format Formatter, command []string, stdin io.Reade
 		return 1, formatErr
 	}
 	return 0, nil
+}
+
+// tailSize is how much of the end of an agent's output Tail keeps.
+const tailSize = 64 << 10
+
+// Tail keeps the last tailSize bytes written to it. It is safe for the
+// stdout and stderr copies to write at once.
+type Tail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (t *Tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > tailSize {
+		t.buf = append([]byte(nil), t.buf[len(t.buf)-tailSize:]...)
+	}
+	return len(p), nil
+}
+
+func (t *Tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
 }

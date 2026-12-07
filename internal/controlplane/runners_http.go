@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
 	"github.com/owainlewis/machinist/internal/engine"
@@ -29,6 +30,7 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request, tokenName string) 
 		writeRunError(w, err)
 		return
 	}
+	s.credit.Store(tokenName, runnerCredit{Out: request.Out, Reduced: request.Reduced})
 	run, err := s.engine.Assign(r.Context(), tokenName, request.Harnesses, labels, request.Probed)
 	if err != nil {
 		writeRunError(w, err)
@@ -48,6 +50,10 @@ func (s *Server) listRunners(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	for index := range runners {
+		if credit, ok := s.credit.Load(runners[index].Name); ok {
+			runners[index].Out = credit.(runnerCredit).Out
+			runners[index].Reduced = credit.(runnerCredit).Reduced
+		}
 		for jobIndex := range runners[index].Jobs {
 			job := &runners[index].Jobs[jobIndex]
 			job.Agents = s.currentAgents(job.Preset, job.Step, job.Harness, job.Model)
@@ -62,6 +68,12 @@ func (s *Server) listRunners(w http.ResponseWriter, r *http.Request, _ string) {
 		queue.Blocked = s.blocked(runners, specs)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runners": runners, "queue": queue})
+}
+
+// runnerCredit is what a runner last said about its harnesses' credit.
+type runnerCredit struct {
+	Out     map[string]time.Time
+	Reduced int
 }
 
 // blocked groups the queued runs that no online runner can take by the

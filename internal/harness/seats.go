@@ -53,11 +53,13 @@ func (s *Seat) Release() {
 	}
 }
 
-// Choose picks what the agent runs on: its own harness when a seat is free,
-// otherwise the first fallback that has a free seat and whose program is
-// installed. When every choice is limited and full, it waits for the first to
-// free up. The seat it returns is held until Release.
-func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func(Agent)) (Agent, *Seat, error) {
+// heldEvery is how often a step waiting for credit says so, so the step's
+// idle timeout doesn't take it for a hang.
+var heldEvery = 10 * time.Minute
+
+// Choices are the agent's own harness and then each fallback whose program is
+// installed, in order.
+func (a Agent) Choices() []Agent {
 	choices := []Agent{a}
 	for _, fallback := range a.Fallbacks {
 		next, err := a.Override(fallback.Harness, fallback.Model)
@@ -66,9 +68,30 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 		}
 		choices = append(choices, next)
 	}
+	return choices
+}
+
+// Choose picks what the agent runs on: the first of its choices that is not
+// out of credit (MarkOut) and has a free seat. A harness with no seat limit
+// always has one. When every choice that has credit is full, it waits for a
+// seat, calling waiting once. When every choice is out of credit, it waits for
+// the first to come back, calling held with when that is, at once and then
+// every heldEvery. The seat it returns is held until Release.
+func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func(Agent), held func(time.Time)) (Agent, *Seat, error) {
+	choices := a.Choices()
 	told := false
+	var lastHeld time.Time
 	for {
+		var soonest time.Time
+		withCredit := 0
 		for _, choice := range choices {
+			if until, out := OutUntil(dir, choice.Harness); out {
+				if soonest.IsZero() || until.Before(soonest) {
+					soonest = until
+				}
+				continue
+			}
+			withCredit++
 			limit := seats[choice.Harness]
 			if limit <= 0 {
 				return choice, nil, nil
@@ -81,7 +104,12 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 				return choice, seat, nil
 			}
 		}
-		if !told && waiting != nil {
+		if withCredit == 0 {
+			if held != nil && (lastHeld.IsZero() || now().Sub(lastHeld) >= heldEvery) {
+				held(soonest)
+				lastHeld = now()
+			}
+		} else if !told && waiting != nil {
 			waiting(a)
 			told = true
 		}

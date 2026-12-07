@@ -59,7 +59,11 @@ type Runner struct {
 	TokenFile     string `yaml:"token_file"`
 	DataDirectory string `yaml:"data_directory"`
 	Slots         int    `yaml:"slots"`
-	configDir     string
+	// Reduce lowers the slots the runner takes work for while every harness
+	// it names is out of credit on this machine, so the free harness (such as
+	// pi on a local GPU) isn't queued behind. Work already running carries on.
+	Reduce    Reduce `yaml:"reduce"`
+	configDir string
 }
 
 func LoadRunner(path string) (Runner, error) {
@@ -141,6 +145,12 @@ func applyRunnerDefaults(runner Runner) (Runner, error) {
 	if runner.Slots < 0 {
 		return Runner{}, errors.New("slots must be positive")
 	}
+	if runner.Reduce.Slots < 0 || runner.Reduce.Slots > runner.Slots {
+		return Runner{}, errors.New("reduce.slots must be between 1 and slots")
+	}
+	if runner.Reduce.Slots > 0 && len(runner.Reduce.WhenOut) == 0 {
+		return Runner{}, errors.New("reduce.when_out must name the harnesses whose credit running out reduces the slots")
+	}
 	if runner.DataDirectory == "" {
 		runner.DataDirectory = filepath.FromSlash(defaultRunnerData)
 	}
@@ -179,4 +189,12 @@ func applyRunnerDefaults(runner Runner) (Runner, error) {
 		}
 	}
 	return runner, nil
+}
+
+// Reduce is a runner's reduced mode: Slots while every harness in WhenOut
+// is out of credit (harness.MarkOut), such as {when_out: [claude, agy],
+// slots: 2}.
+type Reduce struct {
+	WhenOut []string `yaml:"when_out"`
+	Slots   int      `yaml:"slots"`
 }

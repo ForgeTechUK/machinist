@@ -24,6 +24,11 @@ type Runner struct {
 	Slots       int         `json:"slots"`
 	LastContact time.Time   `json:"last_contact"`
 	Jobs        []RunnerJob `json:"jobs"`
+	// Out and Reduced are what the runner said on its last poll: harnesses
+	// out of credit on its machine, and the slots it is down to while its
+	// paid harnesses are all out. The control plane keeps them in memory.
+	Out     map[string]time.Time `json:"out,omitempty"`
+	Reduced int                  `json:"reduced,omitempty"`
 }
 
 // RunnerJob is one run a runner is doing, with the step it is on and the
