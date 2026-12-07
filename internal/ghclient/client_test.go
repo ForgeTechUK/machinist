@@ -43,6 +43,23 @@ func TestFindPRPrefersOpenAndIgnoresForks(t *testing.T) {
 	if calls := github.Calls(); !strings.Contains(calls[len(calls)-1], "mergeCommit") {
 		t.Fatalf("FindPR call did not request mergeCommit: %s", calls[len(calls)-1])
 	}
+	// A PR the merge queue closed after landing it in a batch reads as merged.
+	github.SetBranchPRs("machinist/t_1", []map[string]any{
+		{"number": 7, "state": "CLOSED", "isCrossRepository": false, "closedAt": "2026-12-07T19:00:00Z", "labels": []map[string]any{{"name": "factory"}, {"name": "queue:merged"}}},
+	})
+	if found, err = client.FindPR(t.Context(), "owner/repo", "machinist/t_1"); err != nil || found.State != StateMerged || found.MergedAt.Format(time.RFC3339) != "2026-12-07T19:00:00Z" || found.MergeSHA != "" {
+		t.Fatalf("queue-merged: found = %+v, err = %v", found, err)
+	}
+	if calls := github.Calls(); !strings.Contains(calls[len(calls)-1], "labels") {
+		t.Fatalf("FindPR call did not request labels: %s", calls[len(calls)-1])
+	}
+	// Closed without that label stays closed.
+	github.SetBranchPRs("machinist/t_1", []map[string]any{
+		{"number": 8, "state": "CLOSED", "isCrossRepository": false, "closedAt": "2026-12-07T19:00:00Z", "labels": []map[string]any{{"name": "queue:failed"}}},
+	})
+	if found, err = client.FindPR(t.Context(), "owner/repo", "machinist/t_1"); err != nil || found.State != StateClosed {
+		t.Fatalf("closed: found = %+v, err = %v", found, err)
+	}
 	// Non-merged PRs ignore any mergeCommit field and leave MergeSHA empty.
 	github.SetBranchPRs("machinist/t_1", []map[string]any{
 		{"number": 5, "state": "CLOSED", "isCrossRepository": false, "mergeCommit": map[string]any{"oid": "ignoredsha"}},

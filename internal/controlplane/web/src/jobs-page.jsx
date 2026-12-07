@@ -110,8 +110,15 @@ function JobCard({ ticket, state, showState, progress, now }) {
 // JobBoard shows the same jobs as columns, so what is waiting and what is
 // running can be read at a glance. Done is capped to the 20 most recent jobs.
 function JobBoard({ tickets, running, progress, doneTotal, onViewList }) {
-  const board = boardOf(tickets, running, { doneLimit: boardDoneLimit });
-  const totalDone = typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length) : board.doneTotal;
+  const [showHidden, setShowHidden] = useState(() => {
+    try { return localStorage.getItem("machinist.board.showHidden") === "1"; } catch { return false; }
+  });
+  const toggleHidden = () => setShowHidden(value => {
+    try { localStorage.setItem("machinist.board.showHidden", value ? "0" : "1"); } catch { /* storage unavailable */ }
+    return !value;
+  });
+  const board = boardOf(tickets, running, { doneLimit: boardDoneLimit, showHidden });
+  const totalDone = showHidden && typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length) : board.doneTotal;
   const cappedDone = totalDone > board.done.length;
   const now = useNow(board.running.length > 0);
   return <div className="board">
@@ -123,6 +130,10 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList }) {
         {cards.length
           ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}</ul>
           : <p className="board-empty">None</p>}
+        {column.key === "done" && (board.doneHidden > 0 || showHidden) && <div className="board-column-foot">
+          <span className="board-column-summary">{showHidden ? "Showing jobs older than 48h" : `${board.doneHidden} older than 48h hidden`}</span>
+          <button type="button" className="board-view-all" aria-pressed={showHidden} onClick={toggleHidden}>{showHidden ? "Hide older" : "Show hidden"}</button>
+        </div>}
         {column.key === "done" && cappedDone && <div className="board-column-foot">
           <span className="board-column-summary">Showing {cards.length} of {totalDone}</span>
           <button type="button" className="board-view-all" onClick={onViewList}>View all in List</button>

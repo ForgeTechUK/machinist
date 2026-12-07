@@ -32,6 +32,12 @@ const (
 	StateClosed = "CLOSED"
 	StateMerged = "MERGED"
 
+	// MergedByQueueLabel marks a pull request a merge queue landed for it: the
+	// queue merged its commits into a batch, squash-merged the batch, then
+	// closed this one. GitHub reports it closed; FindPR reports it merged, so
+	// the job's chip, the merged figures and on_merge see what happened.
+	MergedByQueueLabel = "queue:merged"
+
 	ReviewChangesRequested = "CHANGES_REQUESTED"
 )
 
@@ -366,7 +372,7 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 	if err := validRepository(repository); err != nil {
 		return nil, err
 	}
-	output, err := c.run(ctx, repository, "find PR", nil, "pr", "list", "--repo", repository, "--head", branch, "--state", "all", "--limit", "100", "--json", "number,state,isCrossRepository,mergedAt,closedAt,createdAt,mergeCommit")
+	output, err := c.run(ctx, repository, "find PR", nil, "pr", "list", "--repo", repository, "--head", branch, "--state", "all", "--limit", "100", "--json", "number,state,isCrossRepository,mergedAt,closedAt,createdAt,mergeCommit,labels")
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +386,9 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 		MergeCommit       *struct {
 			OID string `json:"oid"`
 		} `json:"mergeCommit"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
 	}
 	if err := decode("find PR", output, &candidates); err != nil {
 		return nil, err
@@ -398,6 +407,17 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 		}
 		if candidate.CreatedAt != nil {
 			reference.CreatedAt = *candidate.CreatedAt
+		}
+		if reference.State == StateClosed {
+			for _, label := range candidate.Labels {
+				if strings.EqualFold(label.Name, MergedByQueueLabel) {
+					// Landed by the merge queue in a batch: merged when it closed.
+					// The batch's squash commit is not this PR's, so MergeSHA stays empty.
+					reference.State = StateMerged
+					reference.MergedAt = reference.ClosedAt
+					break
+				}
+			}
 		}
 		if reference.State == StateMerged && candidate.MergeCommit != nil {
 			reference.MergeSHA = strings.TrimSpace(candidate.MergeCommit.OID)

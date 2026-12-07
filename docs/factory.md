@@ -525,6 +525,16 @@ repository allows, so squash-only and rebase-only repositories work without a se
 GitHub App the control plane merges with the app's token, and otherwise with its own
 `GH_TOKEN`, so that token needs to be able to merge.
 
+A pull request a merge queue landed for the job counts as merged: when the
+queue merges its commits into a batch, merges the batch and closes this pull
+request with the `queue:merged` label, Machinist records it as merged when it
+closed (with no merge commit of its own), so the job's chip, the merged
+figures and `on_merge` follow it.
+
+The Board's Done column shows jobs that ended in the last 48 hours. **Show
+hidden** at the foot of the column brings back the older ones (the choice is
+kept in the browser); the List view always has every job.
+
 ### PR Steward
 
 When a watched pull request fails a CI check (for example, a compile or test failure after a

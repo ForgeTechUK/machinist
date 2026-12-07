@@ -106,7 +106,12 @@ export const boardColumns = [
   { key: "done", label: "Done" },
 ];
 
-export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDoneLimit } = {}) {
+// Jobs that ended more than boardHideDoneAfterMs ago leave the Done column
+// unless the viewer asks to see them (showHidden), so the board shows recent
+// work; the List view keeps everything.
+export const boardHideDoneAfterMs = 48 * 60 * 60 * 1000;
+
+export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDoneLimit, showHidden = true, hideAfterMs = boardHideDoneAfterMs, now = Date.now() } = {}) {
   const columns = Object.fromEntries(boardColumns.map(column => [column.key, []]));
   for (const ticket of tickets) {
     const state = jobState(ticket, running.has(ticket.id));
@@ -124,11 +129,17 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   columns.running.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.needs_you.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.done.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
+  let doneHidden = 0;
+  if (!showHidden && hideAfterMs > 0) {
+    const recent = columns.done.filter(job => now - at(job, "updated_at") <= hideAfterMs);
+    doneHidden = columns.done.length - recent.length;
+    columns.done = recent;
+  }
   const doneTotal = columns.done.length;
   if (doneLimit > 0 && columns.done.length > doneLimit) {
     columns.done = columns.done.slice(0, doneLimit);
   }
-  return { ...columns, doneTotal };
+  return { ...columns, doneTotal, doneHidden };
 }
 
 // failureReason is why a failed job stopped: the last thing Machinist said on it.
