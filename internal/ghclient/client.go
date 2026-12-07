@@ -348,6 +348,23 @@ func (c *Client) PostComment(ctx context.Context, repository string, number int,
 	return err
 }
 
+// QueueMergedLabel marks a pull request a merge queue landed in a batch and
+// then closed: Machinist counts it as merged, at the time it closed.
+const QueueMergedLabel = "queue:merged"
+
+// AddLabels adds labels to an issue or pull request.
+func (c *Client) AddLabels(ctx context.Context, repository string, number int, labels []string) error {
+	if err := validRepository(repository); err != nil {
+		return err
+	}
+	input, err := json.Marshal(map[string][]string{"labels": labels})
+	if err != nil {
+		return err
+	}
+	_, err = c.run(ctx, repository, "add labels", input, "api", "--method", "POST", fmt.Sprintf("repos/%s/issues/%d/labels", repository, number), "--input", "-")
+	return err
+}
+
 // PRRef is the PR found for a branch.
 type PRRef struct {
 	Number int
@@ -366,7 +383,7 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 	if err := validRepository(repository); err != nil {
 		return nil, err
 	}
-	output, err := c.run(ctx, repository, "find PR", nil, "pr", "list", "--repo", repository, "--head", branch, "--state", "all", "--limit", "100", "--json", "number,state,isCrossRepository,mergedAt,closedAt,createdAt,mergeCommit")
+	output, err := c.run(ctx, repository, "find PR", nil, "pr", "list", "--repo", repository, "--head", branch, "--state", "all", "--limit", "100", "--json", "number,state,isCrossRepository,mergedAt,closedAt,createdAt,mergeCommit,labels")
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +397,9 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 		MergeCommit       *struct {
 			OID string `json:"oid"`
 		} `json:"mergeCommit"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
 	}
 	if err := decode("find PR", output, &candidates); err != nil {
 		return nil, err
@@ -398,6 +418,16 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 		}
 		if candidate.CreatedAt != nil {
 			reference.CreatedAt = *candidate.CreatedAt
+		}
+		// A merge queue that lands a batch, then closes the pull requests it
+		// carried, labels each one QueueMergedLabel first: it merged.
+		if reference.State == StateClosed && reference.MergedAt.IsZero() && !reference.ClosedAt.IsZero() {
+			for _, label := range candidate.Labels {
+				if label.Name == QueueMergedLabel {
+					reference.State, reference.MergedAt = StateMerged, reference.ClosedAt
+					break
+				}
+			}
 		}
 		if reference.State == StateMerged && candidate.MergeCommit != nil {
 			reference.MergeSHA = strings.TrimSpace(candidate.MergeCommit.OID)

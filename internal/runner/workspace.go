@@ -384,8 +384,23 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 	output.Patch = savedPatch(workspace.Control)
 	if output.State == StateSucceeded {
 		output.Ship = handedOver(workspace.Control)
+		output.Backlog = leftBacklog(workspace.Control)
 	}
 	return output
+}
+
+// leftBacklog is the backlog a step left in protocol.BacklogFile, or nil. A
+// file that is not a JSON object, or is too large, leaves none.
+func leftBacklog(control string) json.RawMessage {
+	body, err := readControlFile(control, protocol.BacklogFile)
+	if err != nil || body == "" || len(body) > protocol.MaxControlFileBytes {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal([]byte(body), &object) != nil {
+		return nil
+	}
+	return json.RawMessage(body)
 }
 
 // handedOver is the pull request a step handed to the control plane in

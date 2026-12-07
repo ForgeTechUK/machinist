@@ -1,6 +1,9 @@
 package protocol
 
-import "regexp"
+import (
+	"encoding/json"
+	"regexp"
+)
 
 var validControlFileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
@@ -59,6 +62,9 @@ type Completion struct {
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
 	// Triggers lists downstream presets recorded by trigger steps during the run.
 	Triggers []TriggerRequest `json:"triggers,omitempty"`
+	// Backlog is what a succeeded run left in BacklogFile: work waiting to
+	// become jobs, for the jobs board's Blocked and Queued columns.
+	Backlog json.RawMessage `json:"backlog,omitempty"`
 }
 
 // TriggerRequest records a downstream preset triggered by a trigger step during
@@ -106,6 +112,11 @@ func (c *Checkpoint) SizeBytes() int {
 // ShipFile is where machinist merge leaves the Ship for the control plane, in
 // the control directory.
 const ShipFile = "ship.json"
+
+// BacklogFile is where a step leaves the work waiting to become jobs (a JSON
+// object with "queued" and "blocked" lists), for the jobs board. At most
+// MaxControlFileBytes.
+const BacklogFile = "backlog.json"
 
 // Ship is what the merge step found, which decides whether the control plane
 // may merge the pull request once its checks pass. The control plane also

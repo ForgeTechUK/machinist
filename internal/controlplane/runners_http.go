@@ -270,6 +270,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, tokenName stri
 		writeRunError(w, err)
 		return
 	}
+	s.recordBacklog(r, r.PathValue("id"), completion)
 	w.WriteHeader(http.StatusNoContent)
 }
 

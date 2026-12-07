@@ -73,6 +73,15 @@ func (s *Server) listTickets(w http.ResponseWriter, r *http.Request, _ string) {
 		Repo:   query.Get("repo"),
 		Source: query.Get("source"),
 	}
+	// hide_quiet=1 leaves out the jobs of quiet automations, such as dispatch,
+	// which the board hides unless asked to show them. Every page names them,
+	// so the board can offer to show them.
+	quiet := s.state().config.Server.QuietAutomations
+	if query.Get("hide_quiet") == "1" {
+		for _, name := range quiet {
+			filter.ExcludeIntakes = append(filter.ExcludeIntakes, tickets.ScheduleIntake(name))
+		}
+	}
 	if rawState := strings.TrimSpace(query.Get("state")); rawState != "" {
 		for _, part := range strings.Split(rawState, ",") {
 			if state := strings.TrimSpace(part); state != "" {
@@ -109,6 +118,7 @@ func (s *Server) listTickets(w http.ResponseWriter, r *http.Request, _ string) {
 			writeTicketError(w, err)
 			return
 		}
+		page.Quiet = quiet
 		writeJSON(w, http.StatusOK, page)
 		return
 	}
@@ -135,6 +145,7 @@ func (s *Server) listTickets(w http.ResponseWriter, r *http.Request, _ string) {
 		writeTicketError(w, err)
 		return
 	}
+	page.Quiet = quiet
 	writeJSON(w, http.StatusOK, page)
 }
 

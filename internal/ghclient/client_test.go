@@ -52,6 +52,26 @@ func TestFindPRPrefersOpenAndIgnoresForks(t *testing.T) {
 	}
 }
 
+func TestFindPRCountsAQueueMergedPRAsMerged(t *testing.T) {
+	github := fakegh.Install(t, "bot")
+	client := New()
+	github.SetBranchPRs("machinist/t_1", []map[string]any{
+		{"number": 7, "state": "CLOSED", "isCrossRepository": false, "closedAt": "2026-12-07T18:00:00Z",
+			"labels": []map[string]any{{"name": "queue:done"}, {"name": QueueMergedLabel}}},
+	})
+	found, err := client.FindPR(t.Context(), "owner/repo", "machinist/t_1")
+	if err != nil || found.State != StateMerged || found.MergedAt.Format(time.RFC3339) != "2026-12-07T18:00:00Z" {
+		t.Fatalf("found = %+v, err = %v", found, err)
+	}
+	github.SetBranchPRs("machinist/t_1", []map[string]any{
+		{"number": 7, "state": "CLOSED", "isCrossRepository": false, "closedAt": "2026-12-07T18:00:00Z",
+			"labels": []map[string]any{{"name": "queue:done"}}},
+	})
+	if found, err = client.FindPR(t.Context(), "owner/repo", "machinist/t_1"); err != nil || found.State != StateClosed {
+		t.Fatalf("closed without the label: found = %+v, err = %v", found, err)
+	}
+}
+
 func TestReviewsListsSubmittedReviewsOldestFirstAndMarksBots(t *testing.T) {
 	github := fakegh.Install(t, "bot")
 	github.SetReviews(7,

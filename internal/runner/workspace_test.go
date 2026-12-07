@@ -593,3 +593,24 @@ func TestMultiStepRunCompletesAfterEarlyStepTriggersOutputTruncation(t *testing.
 		t.Fatalf("run.completed events = %d, want %d", completedSteps, len(stepNames))
 	}
 }
+
+func TestLeftBacklogPassesOnlyAJSONObject(t *testing.T) {
+	control := t.TempDir()
+	if got := leftBacklog(control); got != nil {
+		t.Fatalf("no file: %s", got)
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(control, protocol.BacklogFile), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`[1,2]`)
+	if got := leftBacklog(control); got != nil {
+		t.Fatalf("array passed: %s", got)
+	}
+	write(`{"queued":[],"blocked":[]}`)
+	if got := leftBacklog(control); string(got) != `{"queued":[],"blocked":[]}` {
+		t.Fatalf("object = %s", got)
+	}
+}

@@ -260,6 +260,7 @@ func (d *Daemon) report(ctx context.Context, runID string, result runner.RunResu
 		GateDetails: result.GateDetails,
 		Checkpoint:  result.Checkpoint,
 		Triggers:    result.Triggers,
+		Backlog:     result.Backlog,
 	}
 	completion.Tokens, completion.Cost = protocol.Totals(result.Stages)
 	attemptTimeout := d.completionTimeout()

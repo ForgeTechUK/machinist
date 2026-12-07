@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -100,6 +101,8 @@ type RunResult struct {
 	Checkpoint *protocol.Checkpoint `json:"checkpoint,omitempty"`
 	// Triggers lists downstream presets recorded by trigger steps during the run.
 	Triggers []protocol.TriggerRequest `json:"triggers,omitempty"`
+	// Backlog is what a step left in protocol.BacklogFile, when the run succeeded.
+	Backlog json.RawMessage `json:"backlog,omitempty"`
 }
 
 // ValidRunID reports whether value has the form run_ and 24 hex characters.

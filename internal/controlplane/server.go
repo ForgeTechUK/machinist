@@ -56,6 +56,8 @@ type Server struct {
 	schedule *sources.Schedule
 	version  string
 	log      io.Writer
+	// backlog is the latest work waiting to become jobs, per repository.
+	backlog *backlogs
 	// linear takes work from Linear, when it is on.
 	linear        *sources.Poller
 	linearChanged chan struct{}
@@ -269,6 +271,7 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 		githubAPIBase:       defaultGitHubAPIBase,
 		oauthHTTPClient:     &http.Client{Timeout: 10 * time.Second},
 		githubSem:           make(chan struct{}, maxConcurrentGitHubLookups),
+		backlog:             newBacklogs(machinistConfig.Server.Database),
 	}
 	if app != nil {
 		server.app = app
@@ -621,6 +624,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}/patch", s.requireScope(tickets.ScopeRead, s.runPatch))
 	mux.HandleFunc("GET /api/v1/ledger", s.requireScope(tickets.ScopeRead, s.ledger))
 	mux.HandleFunc("GET /api/v1/usage", s.requireScope(tickets.ScopeRead, s.usage))
+	mux.HandleFunc("GET /api/v1/backlog", s.requireScope(tickets.ScopeRead, s.listBacklog))
+	mux.HandleFunc("POST /api/v1/backlog/next", s.requireScope(tickets.ScopeRun, s.doNext))
 	mux.HandleFunc("GET /api/v1/stats", s.requireScope(tickets.ScopeRead, s.stats))
 	mux.HandleFunc("POST /machinist/run", s.requireScope(tickets.ScopeRun, s.runJob))
 	mux.HandleFunc("GET /machinist/jobs", s.requireScope(tickets.ScopeRead, s.listJobs))

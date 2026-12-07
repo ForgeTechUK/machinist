@@ -18,7 +18,7 @@ func (s *Store) PruneQuietJobs(ctx context.Context, automations []string, age ti
 	cutoff := stamp(s.now().UTC().Add(-age))
 	deleted := 0
 	for _, name := range automations {
-		source := sourceSchedulePrefix + name
+		source := ScheduleIntake(name)
 		rows, err := s.q().QueryContext(ctx, `SELECT id FROM tickets
   WHERE source=? AND state=? AND updated_at < ?
     AND id <> (SELECT n.id FROM tickets n WHERE n.source=? ORDER BY n.created_at DESC, n.id DESC LIMIT 1)`,
@@ -50,3 +50,6 @@ func (s *Store) PruneQuietJobs(ctx context.Context, automations []string, age ti
 	}
 	return deleted, nil
 }
+
+// ScheduleIntake is the intake of the jobs an automation starts.
+func ScheduleIntake(automation string) string { return sourceSchedulePrefix + automation }

@@ -1249,6 +1249,11 @@ type TicketFilter struct {
 	Limit int
 	// Offset skips the first Offset matching tickets.
 	Offset int
+	// Intake keeps only jobs that came in through this intake.
+	Intake string
+	// ExcludeIntakes leaves out jobs that came in through these intakes, such
+	// as schedule:dispatch.
+	ExcludeIntakes []string
 }
 
 // TicketCounts counts jobs in each UI quick filter within the current repo and source.
@@ -1274,6 +1279,8 @@ type TicketPage struct {
 	DoneLimit *int         `json:"done_limit,omitempty"`
 	Counts    TicketCounts `json:"counts"`
 	Sources   []string     `json:"sources"`
+	// Quiet names the quiet automations whose jobs this page left out.
+	Quiet []string `json:"quiet,omitempty"`
 }
 
 const runningTicketExpr = `EXISTS(SELECT 1 FROM runs WHERE runs.ticket_id=tickets.id AND runs.status='running')`
@@ -1308,6 +1315,16 @@ func ticketWhere(filter TicketFilter) (string, []any) {
 	if filter.Source != "" {
 		clauses = append(clauses, "origin=?")
 		args = append(args, filter.Source)
+	}
+	if filter.Intake != "" {
+		clauses = append(clauses, "source=?")
+		args = append(args, filter.Intake)
+	}
+	if len(filter.ExcludeIntakes) > 0 {
+		clauses = append(clauses, "source NOT IN ("+strings.TrimSuffix(strings.Repeat("?,", len(filter.ExcludeIntakes)), ",")+")")
+		for _, intake := range filter.ExcludeIntakes {
+			args = append(args, intake)
+		}
 	}
 	if len(clauses) == 0 {
 		return "1=1", args

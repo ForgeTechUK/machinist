@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { backlogLink, backlogOf, lastDispatch, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -65,7 +65,7 @@ test("the board puts each job in Queued, Running, Review or Done", () => {
     { id: "bad", state: "failed", created_at: at(0), updated_at: at(4) },
     { id: "stop", state: "cancelled", created_at: at(0), updated_at: at(1) },
   ];
-  const board = boardOf(tickets, new Set(["r"]));
+  const board = boardOf(tickets, new Set(["r"]), { now: Date.parse(at(10)) });
   assert.deepEqual(board.queued.map(job => job.ticket.id), ["q_old", "q_new"], "the next to run is on top");
   assert.deepEqual(board.running.map(job => [job.ticket.id, job.state]), [["ci", "waiting_for_ci"], ["r", "running"]]);
   assert.deepEqual(board.needs_you.map(job => [job.ticket.id, job.state]), [["held", "needs_you"], ["gate", "waiting"], ["review", "needs_you"]]);
@@ -201,7 +201,7 @@ test("boardOf caps Done to the 20 most recent finished jobs while keeping Queued
   for (let i = 0; i < 30; i++) {
     tickets.push({ id: `d_${i}`, state: i % 2 === 0 ? "done" : "failed", created_at: at(i), updated_at: at(i) });
   }
-  const board = boardOf(tickets, running);
+  const board = boardOf(tickets, running, { now: Date.parse(at(40)) });
   assert.equal(boardDoneLimit, 20);
   assert.equal(board.queued.length, 24, "Queued stays uncapped");
   assert.equal(board.running.length, 22, "Running stays uncapped");
@@ -261,4 +261,45 @@ test("merge gate helpers normalize risk levels, decisions, and absent verdicts",
   });
   assert.equal(mergeGate({}), null);
   assert.equal(mergeGate({ merge_gate_decision: "", merge_gate_risk: "  ", merge_gate_reason: "  " }), null);
+});
+
+test("Done hides jobs that ended more than 48 hours ago unless asked to show them", () => {
+  const now = Date.parse("2026-12-07T12:00:00Z");
+  const ago = hours => new Date(now - hours * 3600_000).toISOString();
+  const tickets = [
+    { id: "fresh", state: "done", created_at: ago(2), updated_at: ago(1) },
+    { id: "edge", state: "failed", created_at: ago(48), updated_at: ago(47.9) },
+    { id: "old", state: "done", created_at: ago(80), updated_at: ago(72) },
+  ];
+  assert.equal(doneHideAfter, 48 * 3600_000);
+  const hidden = boardOf(tickets, new Set(), { now });
+  assert.deepEqual(hidden.done.map(job => job.ticket.id), ["fresh", "edge"]);
+  assert.equal(hidden.doneHidden, 1);
+  const shown = boardOf(tickets, new Set(), { now, showHidden: true });
+  assert.deepEqual(shown.done.map(job => job.ticket.id), ["fresh", "edge", "old"]);
+});
+
+test("backlogOf puts the next up first and keeps each issue's repository", () => {
+  const { queued, blocked } = backlogOf([
+    { repo: "acme/app", queued: [{ number: 3, title: "Later" }, { number: 2, title: "Soon", next: true }], blocked: [{ number: 9, reason: "blocked by #2", blocked_by: [2] }, { number: 5 }] },
+    { repo: "acme/web", queued: null, blocked: [{ number: 1 }] },
+  ]);
+  assert.deepEqual(queued.map(item => [item.repo, item.number, Boolean(item.next)]), [["acme/app", 2, true], ["acme/app", 3, false]]);
+  assert.deepEqual(blocked.map(item => `${item.repo}#${item.number}`), ["acme/app#5", "acme/app#9", "acme/web#1"]);
+  assert.equal(backlogLink("acme/app", { number: 4, url: "javascript:alert(1)" }), "https://github.com/acme/app/issues/4");
+  assert.equal(backlogLink("acme/app", { number: 4, url: "https://github.com/acme/app/issues/4" }), "https://github.com/acme/app/issues/4");
+  assert.equal(showsBacklog({}), true);
+  assert.equal(showsBacklog({ source: "github" }), true);
+  assert.equal(showsBacklog({ source: "linear" }), false);
+  assert.equal(showsBacklog({ quick: "running" }), false);
+});
+
+test("lastDispatch says when the dispatch last ran and whether it failed", () => {
+  assert.equal(lastDispatch([]), null);
+  assert.deepEqual(lastDispatch([{ generated_at: "2026-12-07T10:00:00Z" }]), { at: "2026-12-07T10:00:00Z", state: "done", id: "" });
+  assert.deepEqual(lastDispatch([
+    { generated_at: "2026-12-07T10:00:00Z", last_run: { id: "t_1", state: "failed", updated_at: "2026-12-07T10:05:00Z" } },
+    { generated_at: "2026-12-07T09:00:00Z", last_run: { id: "t_0", state: "done", updated_at: "2026-12-07T09:01:00Z" } },
+  ]), { at: "2026-12-07T10:05:00Z", state: "failed", id: "t_1" });
+  assert.equal(lastDispatch([{ last_run: { id: "t_2", state: "working", updated_at: "2026-12-07T11:00:00Z" } }]).state, "running");
 });

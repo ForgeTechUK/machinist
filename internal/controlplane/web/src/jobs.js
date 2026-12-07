@@ -100,13 +100,17 @@ export const boardDoneLimit = 20;
 export const listPageSize = 50;
 
 export const boardColumns = [
+  { key: "blocked", label: "Blocked" },
   { key: "queued", label: "Queued" },
   { key: "running", label: "Running" },
   { key: "needs_you", label: "Review" },
   { key: "done", label: "Done" },
 ];
 
-export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDoneLimit } = {}) {
+// Done hides what ended more than doneHideAfter ago, unless asked to show it.
+export const doneHideAfter = 48 * 60 * 60 * 1000;
+
+export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDoneLimit, now = Date.now(), showHidden = false } = {}) {
   const columns = Object.fromEntries(boardColumns.map(column => [column.key, []]));
   for (const ticket of tickets) {
     const state = jobState(ticket, running.has(ticket.id));
@@ -128,7 +132,40 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   if (doneLimit > 0 && columns.done.length > doneLimit) {
     columns.done = columns.done.slice(0, doneLimit);
   }
-  return { ...columns, doneTotal };
+  const recent = columns.done.filter(job => now - at(job, "updated_at") <= doneHideAfter);
+  const doneHidden = columns.done.length - recent.length;
+  if (!showHidden) columns.done = recent;
+  return { ...columns, doneTotal, doneHidden };
+}
+
+// backlogLink is an issue's page on GitHub. Only a GitHub link is followed, so
+// stored text can never become script.
+export function backlogLink(repo, item) {
+  const url = typeof item?.url === "string" ? item.url : "";
+  if (/^https:\/\/github\.com\//i.test(url)) return url;
+  return repo && item?.number ? `https://github.com/${repo}/issues/${item.number}` : "";
+}
+
+// backlogOf flattens the backlogs the factory reported into the board's two
+// columns: queued issues in the order they will be taken, the next up first,
+// and blocked ones with why. Each card carries its repository.
+export function backlogOf(backlogs = []) {
+  const queued = [];
+  const blocked = [];
+  for (const one of Array.isArray(backlogs) ? backlogs : []) {
+    const repo = one?.repo || "";
+    for (const item of one?.queued || []) if (item?.number) queued.push({ ...item, repo });
+    for (const item of one?.blocked || []) if (item?.number) blocked.push({ ...item, repo });
+  }
+  queued.sort((a, b) => Number(Boolean(b.next)) - Number(Boolean(a.next)));
+  blocked.sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
+  return { queued, blocked };
+}
+
+// The backlog is GitHub issues, so it shows only with no state filter and
+// with no source filter or the GitHub one.
+export function showsBacklog({ source = "", quick = "" } = {}) {
+  return !quick && (!source || source === "github");
 }
 
 // failureReason is why a failed job stopped: the last thing Machinist said on it.
@@ -224,9 +261,10 @@ const quickFilterStates = {
 
 // ticketsPath builds the /api/v1/tickets query for either the capped Board
 // view or a paginated List page.
-export function ticketsPath({ view = "board", source = "", quick = "", page = 0, pageSize = listPageSize, doneLimit = boardDoneLimit } = {}) {
+export function ticketsPath({ view = "board", source = "", quick = "", page = 0, pageSize = listPageSize, doneLimit = boardDoneLimit, hideQuiet = false } = {}) {
   const params = new URLSearchParams();
   if (source) params.set("source", source);
+  if (hideQuiet) params.set("hide_quiet", "1");
   if (quick && quickFilterStates[quick]) params.set("state", quickFilterStates[quick]);
   if (view === "board") {
     params.set("view", "board");
@@ -317,4 +355,20 @@ export function mergeGate(ticket) {
   const reason = typeof ticket?.merge_gate_reason === "string" ? ticket.merge_gate_reason.trim() : "";
   if (!decision && !risk && !reason) return null;
   return { decision, risk, reason };
+}
+
+// lastDispatch is the newest run of the automation that reports the backlog:
+// when, whether it is running, failed or fine, and its job. Before any run
+// has, it falls back to when the backlog was written. Null before either.
+export function lastDispatch(backlogs = []) {
+  let newest = null;
+  for (const one of Array.isArray(backlogs) ? backlogs : []) {
+    const run = one?.last_run;
+    const at = run?.updated_at || one?.generated_at;
+    if (!Number.isFinite(Date.parse(at))) continue;
+    if (newest && Date.parse(newest.at) >= Date.parse(at)) continue;
+    const state = !run ? "done" : run.state === "working" ? "running" : run.state === "failed" || run.state === "cancelled" ? "failed" : "done";
+    newest = { at, state, id: run?.id || "" };
+  }
+  return newest;
 }

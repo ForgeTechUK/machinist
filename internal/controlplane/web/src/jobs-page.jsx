@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, CirclePause, Columns3, List, Plus, RefreshCw, Rows3 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CirclePause, Columns3, List, Lock, Plus, RefreshCw, Rows3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
@@ -7,9 +7,9 @@ import { AgentBadges } from "./agent-badge.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
-  boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
+  backlogLink, backlogOf, lastDispatch, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
   mergeGateRisk, newestFirst, orderSources, paginationOf, quickCounts, quickFilters, runningJobs,
-  sourceLabel, sourcesOf, ticketsPath,
+  showsBacklog, sourceLabel, sourcesOf, ticketsPath,
 } from "./jobs.js";
 import { PRChip } from "./pr-chip.jsx";
 import { RiskBadge } from "./risk-badge.jsx";
@@ -18,7 +18,20 @@ import { Source } from "./source-mark.jsx";
 import { createStatusLoader } from "./status-loader.js";
 
 const viewKey = "machinist-jobs-view";
+const hiddenKey = "machinist-jobs-show-hidden";
+const quietKey = "machinist-jobs-show-quiet";
 const pollMillis = 2000;
+const backlogPollMillis = 15000;
+
+function savedFlag(key) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch { return false; }
+}
+
+function saveFlag(key, on) {
+  try { localStorage.setItem(key, on ? "1" : "0"); } catch { /* The choice lasts for this visit. */ }
+}
 
 function savedView() {
   try {
@@ -107,25 +120,62 @@ function JobCard({ ticket, state, showState, progress, now }) {
   </li>;
 }
 
+// IssueCard is a GitHub issue the factory has not started: queued, with a
+// NEXT UP pill when the next dispatch takes it, or blocked, with why.
+function IssueCard({ item, blocked, canRun, onDoNext, pending }) {
+  const href = backlogLink(item.repo, item);
+  const blockers = Array.isArray(item.blocked_by) ? item.blocked_by.filter(n => Number.isInteger(n) && n > 0) : [];
+  const first = !blocked && item.priority && item.next;
+  return <li className="board-card issue-card" data-state={blocked ? "blocked" : "backlog"} data-next={item.next || undefined}>
+    <div className="board-card-top">
+      <span className="board-card-repo"><Source source="github" compact /><span>{item.repo} #{item.number}</span></span>
+      {!blocked && item.next && <span className="next-up-pill">NEXT UP</span>}
+      {blocked && <Lock className="size-3 issue-lock" aria-label="Blocked" />}
+    </div>
+    {href
+      ? <a className="board-card-title" href={href} target="_blank" rel="noreferrer">{item.title || `#${item.number}`}</a>
+      : <span className="board-card-title">{item.title || `#${item.number}`}</span>}
+    {blocked && (item.reason || blockers.length > 0) && <div className="issue-reason">
+      {blockers.length > 0 && <span className="issue-blockers">Blocked by {blockers.map((n, i) => <React.Fragment key={n}>{i > 0 && ", "}<a href={`https://github.com/${item.repo}/issues/${n}`} target="_blank" rel="noreferrer">#{n}</a></React.Fragment>)}</span>}
+      {item.reason && <span className="issue-why" title={item.reason}>{item.reason}</span>}
+    </div>}
+    {(item.epic || (!blocked && canRun && !first)) && <div className="board-card-foot">
+      {item.epic ? <span className="preset-badge" title={item.epic_title ? `Epic #${item.epic}: ${item.epic_title}` : `Epic #${item.epic}`}>epic #{item.epic}</span> : null}
+      {!blocked && canRun && !first && <button type="button" className="do-next" disabled={pending} onClick={() => onDoNext(item)}>{pending ? "Moving…" : "Do this next"}</button>}
+    </div>}
+  </li>;
+}
+
 // JobBoard shows the same jobs as columns, so what is waiting and what is
-// running can be read at a glance. Done is capped to the 20 most recent jobs.
-function JobBoard({ tickets, running, progress, doneTotal, onViewList }) {
-  const board = boardOf(tickets, running, { doneLimit: boardDoneLimit });
-  const totalDone = typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length) : board.doneTotal;
-  const cappedDone = totalDone > board.done.length;
-  const now = useNow(board.running.length > 0);
+// running can be read at a glance. Blocked and the foot of Queued are GitHub
+// issues not started yet. Done is capped to the 20 most recent jobs, and
+// hides what ended more than 48 hours ago unless asked to show it.
+function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, canRun, onDoNext, pendingNext, showHidden, onShowHidden }) {
+  const ticking = useNow(running.size > 0);
+  const now = Math.max(ticking, Date.now());
+  const board = boardOf(tickets, running, { doneLimit: boardDoneLimit, now, showHidden });
+  const totalDone = typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length + board.doneHidden) : board.doneTotal;
+  const cappedDone = totalDone > board.done.length + (showHidden ? 0 : board.doneHidden);
+  const issues = backlog || { queued: [], blocked: [] };
+  const issueKey = item => `${item.repo}#${item.number}`;
   return <div className="board">
     {boardColumns.map(column => {
-      const cards = board[column.key];
-      const count = column.key === "done" ? totalDone : cards.length;
+      const cards = board[column.key] || [];
+      const issueCards = column.key === "blocked" ? issues.blocked : column.key === "queued" ? issues.queued : [];
+      const count = column.key === "done" ? (showHidden || board.doneHidden === 0 ? totalDone : board.done.length) : cards.length + issueCards.length;
       return <section key={column.key} className="board-column" aria-labelledby={`board-${column.key}`}>
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
-        {cards.length
-          ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}</ul>
+        {cards.length + issueCards.length
+          ? <ul className="board-cards">
+            {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}
+            {issueCards.map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
+          </ul>
           : <p className="board-empty">None</p>}
-        {column.key === "done" && cappedDone && <div className="board-column-foot">
-          <span className="board-column-summary">Showing {cards.length} of {totalDone}</span>
-          <button type="button" className="board-view-all" onClick={onViewList}>View all in List</button>
+        {column.key === "done" && (cappedDone || board.doneHidden > 0) && <div className="board-column-foot">
+          {board.doneHidden > 0
+            ? <button type="button" className="board-view-all board-show-hidden" aria-pressed={showHidden} onClick={() => onShowHidden(!showHidden)}>{showHidden ? `Hide ${board.doneHidden} older than 48h` : `Show ${board.doneHidden} hidden`}</button>
+            : <span className="board-column-summary">Showing {cards.length} of {totalDone}</span>}
+          {cappedDone && <button type="button" className="board-view-all" onClick={onViewList}>View all in List</button>}
         </div>}
       </section>;
     })}
@@ -134,7 +184,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList }) {
 
 // JobFilters are the quick filters by state and the filter by source. Each
 // quick filter counts the jobs it would show.
-function JobFilters({ counts, sources, source, quick, onSource, onQuick }) {
+function JobFilters({ counts, sources, source, quick, onSource, onQuick, children }) {
   const options = orderSources(source ? [...sources, source] : sources);
   return <div className="job-filters">
     <div className="quick-filters" role="group" aria-label="Show jobs that are">
@@ -143,6 +193,7 @@ function JobFilters({ counts, sources, source, quick, onSource, onQuick }) {
         {label}<span className="filter-chip-count">{counts[key] ?? 0}</span>
       </button>)}
     </div>
+    {children}
     <Select className="source-filter" value={source} onChange={onSource} aria-label="Source">
       <option value="">All sources</option>
       {options.map(name => <option key={name} value={name}>{sourceLabel(name)}</option>)}
@@ -151,6 +202,7 @@ function JobFilters({ counts, sources, source, quick, onSource, onQuick }) {
 }
 
 const boardSkeletonCards = [
+  [["96px", "80%"]],
   [["92px", "86%"], ["108px", "72%"]],
   [["84px", "82%"], ["96px", "68%"]],
   [["100px", "78%"]],
@@ -246,13 +298,19 @@ function JobsEmpty({ canRun }) {
   </section>;
 }
 
-export function JobsPage({ tickets, runners = [], loaded, error, role = "admin", onSignedOut, onRetry, pageSize = listPageSize }) {
+export function JobsPage({ tickets, runners = [], loaded, error, role = "admin", onSignedOut, onRetry, pageSize = listPageSize, backlogs }) {
   const controlled = tickets !== undefined;
   const [view, setView] = useState(savedView);
+  const [showHidden, setShowHidden] = useState(() => savedFlag(hiddenKey));
+  const [showQuiet, setShowQuiet] = useState(() => savedFlag(quietKey));
+  const [fetchedBacklogs, setFetchedBacklogs] = useState([]);
+  const [pendingNext, setPendingNext] = useState("");
+  const [nextError, setNextError] = useState("");
   const [source, setSource] = useState("");
   const [quick, setQuick] = useState("");
   const [page, setPage] = useState(0);
-  const [fetched, setFetched] = useState({ queryKey: "", view: null, tickets: [], total: 0, offset: 0, hasMore: false, doneTotal: null, counts: null, sources: null });
+  const [fetched, setFetched] = useState({ queryKey: "", view: null, tickets: [], total: 0, offset: 0, hasMore: false, doneTotal: null, counts: null, sources: null, quiet: [] });
+  const [quietNames, setQuietNames] = useState([]);
   const [fetchedLoaded, setFetchedLoaded] = useState(false);
   const [fetchedError, setFetchedError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -263,7 +321,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
   const fetchedLoadedRef = useRef(false);
   const viewCacheRef = useRef(new Map());
 
-  const queryKey = `${view}|${source}|${quick}|${page}|${pageSize}`;
+  const queryKey = `${view}|${source}|${quick}|${page}|${pageSize}|${showQuiet ? "quiet" : ""}`;
 
   const retryFetch = useCallback(async () => {
     if (!loaderRef.current) return;
@@ -280,7 +338,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     let stopped = false;
     let timer;
     let initialDone = false;
-    const path = ticketsPath({ view, source, quick, page, pageSize, doneLimit: boardDoneLimit });
+    const path = ticketsPath({ view, source, quick, page, pageSize, doneLimit: boardDoneLimit, hideQuiet: !showQuiet });
     const cached = viewCacheRef.current.get(queryKey);
     if (cached) setFetched(cached);
     if (fetchedLoadedRef.current) setRefreshing(true);
@@ -310,10 +368,12 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
             doneTotal: typeof data.done_total === "number" ? data.done_total : null,
             counts: data.counts || null,
             sources: Array.isArray(data.sources) ? data.sources : null,
+            quiet: Array.isArray(data.quiet) ? data.quiet : [],
           };
           viewCacheRef.current.set(queryKey, snapshot);
           fetchedLoadedRef.current = true;
           setFetched(snapshot);
+          if (snapshot.quiet.length) setQuietNames(snapshot.quiet);
           setFetchedError("");
           setFetchedLoaded(true);
         } else if (result.message === new SignedOutError().message) {
@@ -330,7 +390,54 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     };
     load();
     return () => { stopped = true; loaderRef.current = null; loader.cancel(); window.clearTimeout(timer); };
-  }, [controlled, queryKey, view, source, quick, page, pageSize]);
+  }, [controlled, queryKey, view, source, quick, page, pageSize, showQuiet]);
+
+  useEffect(() => {
+    if (backlogs !== undefined) return undefined;
+    let stopped = false;
+    let timer;
+    const load = async () => {
+      try {
+        const data = await api("/api/v1/backlog");
+        if (!stopped) setFetchedBacklogs(Array.isArray(data?.backlogs) ? data.backlogs : []);
+      } catch (failure) {
+        if (failure instanceof SignedOutError) onSignedOutRef.current?.();
+      }
+      if (!stopped) timer = window.setTimeout(load, backlogPollMillis);
+    };
+    load();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [backlogs]);
+
+  async function doNext(item) {
+    const key = `${item.repo}#${item.number}`;
+    setPendingNext(key);
+    setNextError("");
+    try {
+      const data = await api("/api/v1/backlog/next", { method: "POST", body: { repo: item.repo, number: item.number } });
+      if (Array.isArray(data?.backlogs)) setFetchedBacklogs(data.backlogs);
+    } catch (failure) {
+      if (failure instanceof SignedOutError) onSignedOutRef.current?.();
+      else setNextError(failure.message);
+    } finally {
+      setPendingNext("");
+    }
+  }
+
+  function toggleHidden(next) {
+    setShowHidden(next);
+    saveFlag(hiddenKey, next);
+  }
+
+  function toggleQuiet() {
+    setShowQuiet(!showQuiet);
+    saveFlag(quietKey, !showQuiet);
+    setPage(0);
+  }
+
+  const backlog = showsBacklog({ source, quick }) ? backlogOf(backlogs !== undefined ? backlogs : fetchedBacklogs) : { queued: [], blocked: [] };
+  const backlogCount = backlog.queued.length + backlog.blocked.length;
+  const dispatched = lastDispatch(backlogs !== undefined ? backlogs : fetchedBacklogs);
 
   const progress = runningJobs(runners);
   const running = new Set(progress.keys());
@@ -410,7 +517,8 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
   }
 
   const canRun = role !== "viewer";
-  const shownCount = view === "board" ? boardTickets.length : listJobs.length;
+  if (backlogCount > 0) hasAnyJobs = true;
+  const shownCount = view === "board" ? boardTickets.length + backlogCount : listJobs.length;
   const coldLoading = !isLoaded && !pageError;
 
   return <div className="page jobs-page">
@@ -428,13 +536,21 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
       </div>
     </header>
     {pageError && <ErrorBanner message={pageError} onRetry={controlled ? onRetry : retryFetch} retrying={retrying} />}
+    {nextError && <ErrorBanner message={`Do this next failed: ${nextError}`} />}
     {coldLoading && <JobsSkeleton view={view} />}
     {isLoaded && !hasAnyJobs && !pageError && <JobsEmpty canRun={canRun} />}
-    {hasAnyJobs && <JobFilters counts={counts} sources={sources} source={source} quick={quick} onSource={changeSource} onQuick={changeQuick} />}
+    {hasAnyJobs && <JobFilters counts={counts} sources={sources} source={source} quick={quick} onSource={changeSource} onQuick={changeQuick}>
+      <div className="board-toggles">
+        {dispatched && <a className="last-dispatch" data-state={dispatched.state} href={dispatched.id ? jobHref(dispatched.id) : undefined} title={dispatched.at}>
+          {dispatched.state === "running" ? "Dispatching now" : <>Last dispatch{dispatched.state === "failed" && <span className="last-dispatch-failed">Failed</span>} <time dateTime={dispatched.at}>{relativeTime(dispatched.at)}</time></>}
+        </a>}
+        {!controlled && quietNames.length > 0 && <button type="button" className="filter-chip quiet-toggle" aria-pressed={showQuiet} onClick={toggleQuiet} title={`Jobs from ${quietNames.join(", ")}`}>Show {quietNames.join(", ")} jobs</button>}
+      </div>
+    </JobFilters>}
     {isLoaded && <div className="page-updating" data-refreshing={showRefreshing || undefined}>
       {hasAnyJobs && shownCount === 0 && <p className="empty">No jobs match these filters. <button type="button" className="link-button" onClick={() => { changeSource(""); changeQuick(""); }}>Show all jobs</button></p>}
       {shownCount > 0 && (view === "board"
-        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} />
+        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} backlog={backlog} canRun={canRun} onDoNext={doNext} pendingNext={pendingNext} showHidden={showHidden} onShowHidden={toggleHidden} />
         : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} />)}
     </div>}
   </div>;

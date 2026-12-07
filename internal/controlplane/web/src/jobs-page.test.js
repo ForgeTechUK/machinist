@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { createServer } from "vite";
 
 function makeTicket(index, { state = "done", source = "api", minutesAgo = index } = {}) {
-  const time = new Date(Date.UTC(2026, 10, 24, 12, 0, 0) - minutesAgo * 60_000).toISOString();
+  const time = new Date(Date.now() - minutesAgo * 60_000).toISOString();
   return {
     id: `t_${String(index).padStart(4, "0")}`,
     title: `Job #${index}`,
@@ -467,4 +467,50 @@ test("Jobs empty state renders structured panel with role-aware New job CTA, Aut
   assert.equal(document.querySelector('a[href="#/new"]'), null, "viewer must not see New job CTA");
   assert.ok(viewerPanel.querySelector('a[href="#/automations"]'), "viewer still sees Automations pointer");
   assert.match(viewerPanel.textContent, /POST \/machinist\/run/);
+});
+
+test("Board shows the GitHub backlog: Blocked with why, Queued with NEXT UP, and Do this next", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  const posted = [];
+  let backlog = { repo: "acme/app", queued: [{ number: 11, title: "First", next: true }, { number: 12, title: "Second" }], blocked: [{ number: 20, title: "Waits", reason: "blocked by #11", blocked_by: [11] }] };
+  globalThis.fetch = dom.window.fetch = async (path, options = {}) => {
+    const reply = body => ({ ok: true, status: 200, json: async () => body });
+    if (path === "/api/v1/backlog/next") {
+      posted.push(JSON.parse(options.body));
+      backlog = { ...backlog, queued: [{ number: 12, title: "Second", next: true, priority: true }, { number: 11, title: "First" }] };
+      return reply({ backlogs: [backlog] });
+    }
+    if (path === "/api/v1/backlog") return reply({ backlogs: [backlog] });
+    return reply({ tickets: [], total: 0 });
+  };
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const old = { ...makeTicket(1, { state: "done", minutesAgo: 72 * 60 }), title: "Old job" };
+  const fresh = { ...makeTicket(2, { state: "done", minutesAgo: 5 }), title: "Fresh job" };
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: [old, fresh], runners: [], loaded: true })));
+
+  await eventually(() => assert.equal(document.querySelectorAll('[aria-labelledby="board-queued"] .issue-card').length, 2));
+  const blocked = document.querySelector('[aria-labelledby="board-blocked"] .issue-card');
+  assert.match(blocked.textContent, /Blocked by #11/);
+  assert.match(blocked.textContent, /blocked by #11/);
+  const queued = [...document.querySelectorAll('[aria-labelledby="board-queued"] .issue-card')];
+  assert.equal(queued[0].querySelector(".next-up-pill")?.textContent, "NEXT UP");
+  assert.equal(queued[1].querySelector(".next-up-pill"), null);
+
+  const doneTitles = () => [...document.querySelectorAll('[aria-labelledby="board-done"] .board-card-title')].map(el => el.textContent);
+  assert.deepEqual(doneTitles(), ["Fresh job"], "a job done 72 hours ago is hidden");
+  await act(async () => document.querySelector(".board-show-hidden").click());
+  assert.deepEqual(doneTitles(), ["Fresh job", "Old job"]);
+
+  await act(async () => queued[1].querySelector(".do-next").click());
+  await eventually(() => assert.equal(document.querySelector('[aria-labelledby="board-queued"] .issue-card .board-card-title')?.textContent, "Second"));
+  assert.deepEqual(posted, [{ repo: "acme/app", number: 12 }]);
 });
