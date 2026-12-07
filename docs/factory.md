@@ -574,13 +574,16 @@ counting the harness each step actually chose.
 #### The backlog on the Board
 
 A step can report the issues it has not started by leaving `backlog.json` in
-`$MACHINIST_DIR`: a JSON object with `generated_at`, `queued` and `blocked`,
-each a list of issues (`number`, `title`, `url`, and for queued ones `next`
-and `priority`; for blocked ones `reason` and `blocked_by`). The control plane
+`$MACHINIST_DIR`: a JSON object with `generated_at`, `queued`, `blocked` and
+optionally `human`, each a list of issues (`number`, `title`, `url`, and for
+queued ones `next` and `priority`; for blocked ones `reason` and `blocked_by`;
+for human ones `reason` and `claimed`). The control plane
 keeps the newest backlog per repository (beside a SQLite database, so it
 survives a restart) and serves it at `GET /api/v1/backlog`.
 
-The Board shows blocked issues in a **Blocked** column with why, and ready ones
+The Board shows blocked issues in a **Blocked** column with why (they clear by
+themselves as other work merges), issues a person must act on first in a
+**Needs a human** column (claimed ones under a **Claimed** heading), and ready ones
 at the foot of **Queued**, in the order they will be taken, with a **NEXT UP**
 pill on those the next run takes. **Do this next** (`POST /api/v1/backlog/next`
 with `{"repo", "number"}`, run scope) labels the issue `factory:priority` on

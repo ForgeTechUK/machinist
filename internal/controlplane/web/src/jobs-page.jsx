@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, CirclePause, Columns3, List, Lock, Plus, RefreshCw, Rows3 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CirclePause, Columns3, List, Lock, Plus, RefreshCw, Rows3, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
@@ -123,15 +123,15 @@ function JobCard({ ticket, state, showState, progress, now }) {
 
 // IssueCard is a GitHub issue the factory has not started: queued, with a
 // NEXT UP pill when the next dispatch takes it, or blocked, with why.
-function IssueCard({ item, blocked, canRun, onDoNext, pending }) {
+function IssueCard({ item, blocked, human, canRun, onDoNext, pending }) {
   const href = backlogLink(item.repo, item);
   const blockers = Array.isArray(item.blocked_by) ? item.blocked_by.filter(n => Number.isInteger(n) && n > 0) : [];
   const first = !blocked && item.priority && item.next;
-  return <li className="board-card issue-card" data-state={blocked ? "blocked" : "backlog"} data-next={item.next || undefined}>
+  return <li className="board-card issue-card" data-state={human ? "human" : blocked ? "blocked" : "backlog"} data-next={item.next || undefined}>
     <div className="board-card-top">
       <span className="board-card-repo"><Source source="github" compact /><span>{item.repo} #{item.number}</span></span>
       {!blocked && item.next && <span className="next-up-pill">NEXT UP</span>}
-      {blocked && <Lock className="size-3 issue-lock" aria-label="Blocked" />}
+      {blocked && (human ? <UserRound className="size-3 issue-lock" aria-label="Needs a human" /> : <Lock className="size-3 issue-lock" aria-label="Blocked" />)}
     </div>
     {href
       ? <a className="board-card-title" href={href} target="_blank" rel="noreferrer">{item.title || `#${item.number}`}</a>
@@ -157,19 +157,23 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
   const board = boardOf(tickets, running, { doneLimit: boardDoneLimit, now, showHidden });
   const totalDone = typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length + board.doneHidden) : board.doneTotal;
   const cappedDone = totalDone > board.done.length + (showHidden ? 0 : board.doneHidden);
-  const issues = backlog || { queued: [], blocked: [] };
+  const issues = backlog || { queued: [], blocked: [], human: [] };
   const issueKey = item => `${item.repo}#${item.number}`;
   return <div className="board">
     {boardColumns.map(column => {
       const cards = board[column.key] || [];
-      const issueCards = column.key === "blocked" ? issues.blocked : column.key === "queued" ? issues.queued : [];
+      const issueCards = column.key === "blocked" ? issues.blocked : column.key === "human" ? issues.human || [] : column.key === "queued" ? issues.queued : [];
       const count = column.key === "done" ? (showHidden || board.doneHidden === 0 ? totalDone : board.done.length) : cards.length + issueCards.length;
       return <section key={column.key} className="board-column" aria-labelledby={`board-${column.key}`}>
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
         {cards.length + issueCards.length
           ? <ul className="board-cards">
             {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}
-            {issueCards.map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
+            {(column.key === "human" ? issueCards.filter(item => !item.claimed) : issueCards).map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked" || column.key === "human"} human={column.key === "human"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
+            {column.key === "human" && issueCards.some(item => item.claimed) && <>
+              <li className="board-subhead" aria-hidden="true">Claimed</li>
+              {issueCards.filter(item => item.claimed).map(item => <IssueCard key={issueKey(item)} item={item} blocked human canRun={canRun} onDoNext={onDoNext} pending={false} />)}
+            </>}
           </ul>
           : <p className="board-empty">None</p>}
         {column.key === "done" && (cappedDone || board.doneHidden > 0) && <div className="board-column-foot">
@@ -204,6 +208,7 @@ function JobFilters({ counts, sources, source, quick, onSource, onQuick, childre
 
 const boardSkeletonCards = [
   [["96px", "80%"]],
+  [["90px", "76%"]],
   [["92px", "86%"], ["108px", "72%"]],
   [["84px", "82%"], ["96px", "68%"]],
   [["100px", "78%"]],
@@ -436,8 +441,8 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     setPage(0);
   }
 
-  const backlog = showsBacklog({ source, quick }) ? backlogOf(backlogs !== undefined ? backlogs : fetchedBacklogs) : { queued: [], blocked: [] };
-  const backlogCount = backlog.queued.length + backlog.blocked.length;
+  const backlog = showsBacklog({ source, quick }) ? backlogOf(backlogs !== undefined ? backlogs : fetchedBacklogs) : { queued: [], blocked: [], human: [] };
+  const backlogCount = backlog.queued.length + backlog.blocked.length + backlog.human.length;
   const dispatched = lastDispatch(backlogs !== undefined ? backlogs : fetchedBacklogs);
 
   const progress = runningJobs(runners);

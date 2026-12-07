@@ -59,6 +59,9 @@ type backlog struct {
 	LastRun *lastRun      `json:"last_run,omitempty"`
 	Queued  []backlogItem `json:"queued"`
 	Blocked []backlogItem `json:"blocked"`
+	// Human holds tickets a person must act on first (held, not labelled
+	// ready-for-agent, claimed), apart from those that clear by themselves.
+	Human []backlogItem `json:"human,omitempty"`
 }
 
 // backlogs keeps the latest backlog per repository, in memory and in a file

@@ -306,6 +306,9 @@ test("backlogOf puts the next up first and keeps each issue's repository", () =>
   ]);
   assert.deepEqual(queued.map(item => [item.repo, item.number, Boolean(item.next)]), [["acme/app", 2, true], ["acme/app", 3, false]]);
   assert.deepEqual(blocked.map(item => `${item.repo}#${item.number}`), ["acme/app#5", "acme/app#9", "acme/web#1"]);
+  const split = backlogOf([{ repo: "acme/app", queued: [], blocked: [{ number: 9 }], human: [{ number: 7, reason: "held: ready-for-human" }, { number: 4 }] }, { repo: "acme/web", queued: [], blocked: [] }]);
+  assert.deepEqual(split.human.map(item => `${item.repo}#${item.number}`), ["acme/app#4", "acme/app#7"]);
+  assert.deepEqual(split.blocked.map(item => item.number), [9]);
   assert.equal(backlogLink("acme/app", { number: 4, url: "javascript:alert(1)" }), "https://github.com/acme/app/issues/4");
   assert.equal(backlogLink("acme/app", { number: 4, url: "https://github.com/acme/app/issues/4" }), "https://github.com/acme/app/issues/4");
   assert.equal(showsBacklog({}), true);

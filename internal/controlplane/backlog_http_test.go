@@ -16,7 +16,8 @@ const sampleBacklog = `{"generated_at":"2026-12-07T10:00:00Z","queued":[
  {"number":11,"title":"First","next":true},
  {"number":12,"title":"Second","next":true},
  {"number":13,"title":"Third","epic":4}],
- "blocked":[{"number":20,"title":"Waits","reason":"blocked by #11","blocked_by":[11]}]}`
+ "blocked":[{"number":20,"title":"Waits","reason":"blocked by #11","blocked_by":[11]}],
+ "human":[{"number":30,"title":"Mine","reason":"claimed by someone","claimed":true}]}`
 
 func TestBacklogsKeepExtraFieldsAndSurviveARestart(t *testing.T) {
 	database := filepath.Join(t.TempDir(), "machinist.db")
@@ -26,7 +27,7 @@ func TestBacklogsKeepExtraFieldsAndSurviveARestart(t *testing.T) {
 	}
 	again := newBacklogs(database)
 	got := again.list()
-	if len(got) != 1 || got[0].Repo != "Acme/App" || len(got[0].Queued) != 3 || len(got[0].Blocked) != 1 {
+	if len(got) != 1 || got[0].Repo != "Acme/App" || len(got[0].Queued) != 3 || len(got[0].Blocked) != 1 || len(got[0].Human) != 1 {
 		t.Fatalf("reloaded backlog = %+v", got)
 	}
 	body, err := json.Marshal(got[0].Blocked[0])
@@ -37,6 +38,9 @@ func TestBacklogsKeepExtraFieldsAndSurviveARestart(t *testing.T) {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("blocked item %s lost %s", body, want)
 		}
+	}
+	if human, _ := json.Marshal(got[0].Human[0]); !strings.Contains(string(human), `"claimed":true`) {
+		t.Fatalf("human item %s lost claimed", human)
 	}
 }
 

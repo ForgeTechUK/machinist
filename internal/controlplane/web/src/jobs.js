@@ -101,6 +101,7 @@ export const listPageSize = 50;
 
 export const boardColumns = [
   { key: "blocked", label: "Blocked" },
+  { key: "human", label: "Needs a human" },
   { key: "queued", label: "Queued" },
   { key: "running", label: "Running" },
   { key: "needs_you", label: "Review" },
@@ -146,20 +147,24 @@ export function backlogLink(repo, item) {
   return repo && item?.number ? `https://github.com/${repo}/issues/${item.number}` : "";
 }
 
-// backlogOf flattens the backlogs the factory reported into the board's two
+// backlogOf flattens the backlogs the factory reported into the board's three
 // columns: queued issues in the order they will be taken, the next up first,
-// and blocked ones with why. Each card carries its repository.
+// blocked ones (they clear by themselves) and those that need a human, with why. Each card carries its repository.
 export function backlogOf(backlogs = []) {
   const queued = [];
   const blocked = [];
+  const human = [];
   for (const one of Array.isArray(backlogs) ? backlogs : []) {
     const repo = one?.repo || "";
     for (const item of one?.queued || []) if (item?.number) queued.push({ ...item, repo });
     for (const item of one?.blocked || []) if (item?.number) blocked.push({ ...item, repo });
+    for (const item of one?.human || []) if (item?.number) human.push({ ...item, repo });
   }
   queued.sort((a, b) => Number(Boolean(b.next)) - Number(Boolean(a.next)));
-  blocked.sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
-  return { queued, blocked };
+  const byIssue = (a, b) => a.repo.localeCompare(b.repo) || a.number - b.number;
+  blocked.sort(byIssue);
+  human.sort(byIssue);
+  return { queued, blocked, human };
 }
 
 // The backlog is GitHub issues, so it shows only with no state filter and

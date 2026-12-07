@@ -475,7 +475,7 @@ test("Board shows the GitHub backlog: Blocked with why, Queued with NEXT UP, and
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(document.getElementById("root"));
   const posted = [];
-  let backlog = { repo: "acme/app", queued: [{ number: 11, title: "First", next: true }, { number: 12, title: "Second" }], blocked: [{ number: 20, title: "Waits", reason: "blocked by #11", blocked_by: [11] }] };
+  let backlog = { repo: "acme/app", queued: [{ number: 11, title: "First", next: true }, { number: 12, title: "Second" }], blocked: [{ number: 20, title: "Waits", reason: "blocked by #11", blocked_by: [11] }], human: [{ number: 30, title: "Hands on", reason: "held: ready-for-human" }, { number: 25, title: "Mine", reason: "claimed by me", claimed: true }] };
   globalThis.fetch = dom.window.fetch = async (path, options = {}) => {
     const reply = body => ({ ok: true, status: 200, json: async () => body });
     if (path === "/api/v1/backlog/next") {
@@ -501,6 +501,16 @@ test("Board shows the GitHub backlog: Blocked with why, Queued with NEXT UP, and
   const blocked = document.querySelector('[aria-labelledby="board-blocked"] .issue-card');
   assert.match(blocked.textContent, /Blocked by #11/);
   assert.match(blocked.textContent, /blocked by #11/);
+  const human = document.querySelector('[aria-labelledby="board-human"] .issue-card');
+  assert.match(human.textContent, /held: ready-for-human/);
+  assert.equal(human.dataset.state, "human");
+  assert.equal(human.querySelector(".do-next"), null, "a ticket that needs a human can't be done next");
+  const heads = [...document.querySelectorAll(".board-column-head .board-column-name")].map(el => el.textContent);
+  assert.deepEqual(heads.slice(0, 3), ["Blocked", "Needs a human", "Queued"]);
+  const humanColumn = [...document.querySelector('[aria-labelledby="board-human"] .board-cards').children];
+  assert.deepEqual(humanColumn.map(el => el.classList.contains("board-subhead") ? "Claimed" : el.querySelector("a")?.textContent),
+    [humanColumn[0].querySelector("a")?.textContent, "Claimed", humanColumn[2].querySelector("a")?.textContent]);
+  assert.match(humanColumn[2].textContent, /claimed by me/, "a claimed ticket sits under Claimed, after the rest");
   const queued = [...document.querySelectorAll('[aria-labelledby="board-queued"] .issue-card')];
   assert.equal(queued[0].querySelector(".next-up-pill")?.textContent, "NEXT UP");
   assert.equal(queued[1].querySelector(".next-up-pill"), null);
