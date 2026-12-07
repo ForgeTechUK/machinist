@@ -555,6 +555,10 @@ func openSQLite(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = addColumns(db, "run_progress", "agent TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = addColumns(db, "tickets", "steward_retries INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err

@@ -33,10 +33,19 @@ func newAgentCommand(options *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			agent, seat, err := agent.Choose(command.Context(), harness.ParseSeats(os.Getenv(harness.SeatsEnv)), os.Getenv(harness.SeatDirEnv), func(wanted harness.Agent) {
+				fmt.Fprintf(options.stdout, "%sEvery %s seat is taken; waiting for one\n", harness.ActionPrefix, wanted.Harness)
+			})
+			if err != nil {
+				return fmt.Errorf("agent %s: %w", args[0], err)
+			}
+			defer seat.Release()
 			argv, stdin := agent.Command(system, task)
 			usagePath := filepath.Join(control, harness.UsageFile)
 			harness.RecordAgent(usagePath, protocol.Agent{Name: agent.Name, Harness: agent.Harness, Model: agent.Model})
+			fmt.Fprintln(options.stdout, harness.AgentStartLine(agent))
 			code, err := harness.Run(command.Context(), agent.Format(), argv, strings.NewReader(stdin), options.stdout, options.stderr, usagePath)
+			fmt.Fprintln(options.stdout, harness.AgentEndLine)
 			if err != nil {
 				return fmt.Errorf("agent %s: %w", agent.Name, err)
 			}

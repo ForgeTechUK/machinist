@@ -360,6 +360,12 @@ var postgresMigrations = []postgresMigration{
 			`ALTER TABLE automations ADD COLUMN IF NOT EXISTS base_branch TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 12,
+		statements: []string{
+			`ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS agent TEXT NOT NULL DEFAULT ''`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {

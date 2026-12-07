@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { backlogLink, backlogOf, lastDispatch, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { backlogLink, backlogOf, lastDispatch, runningByHarness, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -322,4 +322,12 @@ test("lastDispatch says when the dispatch last ran and whether it failed", () =>
     { generated_at: "2026-12-07T09:00:00Z", last_run: { id: "t_0", state: "done", updated_at: "2026-12-07T09:01:00Z" } },
   ]), { at: "2026-12-07T10:05:00Z", state: "failed", id: "t_1" });
   assert.equal(lastDispatch([{ last_run: { id: "t_2", state: "working", updated_at: "2026-12-07T11:00:00Z" } }]).state, "running");
+});
+
+test("runningByHarness counts the agents running now on each harness, busiest first", () => {
+  assert.deepEqual(runningByHarness([
+    { jobs: [{ running_agent: { name: "fix", harness: "pi" } }, { running_agent: { name: "implement", harness: "claude" } }, { agents: [{ harness: "agy" }] }] },
+    { jobs: [{ running_agent: { name: "refactor", harness: "pi" } }] },
+    {},
+  ]), [{ harness: "pi", count: 2 }, { harness: "claude", count: 1 }]);
 });

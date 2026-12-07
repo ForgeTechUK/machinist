@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -530,7 +531,7 @@ func diffFactory(prev, next *factory.Factory) []string {
 			changed = append(changed, "agent added: "+name)
 		case hadOld && !hasNew:
 			changed = append(changed, "agent removed: "+name)
-		case oldAgent != newAgent || prev.Files[fileKey] != next.Files[fileKey]:
+		case !reflect.DeepEqual(oldAgent, newAgent) || prev.Files[fileKey] != next.Files[fileKey]:
 			changed = append(changed, "agent updated: "+name)
 		}
 	}

@@ -540,6 +540,37 @@ hidden from the Board and List by default; a toggle above the board shows
 them. Beside it, **Last dispatch** says when the automation that reports the
 backlog last ran, with a **Failed** pill when its newest job failed.
 
+#### Fallback harnesses and seats
+
+A runner can limit how many agents run on a harness at once, with
+`MACHINIST_SEATS` in its `env` list, such as `MACHINIST_SEATS=pi=2` for a local
+model that serves two sessions. Seats are lock files in `MACHINIST_SEAT_DIR`
+(default `machinist-seats` in the temp directory), shared by every step on the
+machine; a seat is given back when the agent ends, however it ends.
+
+An agent can name harnesses to run on instead when every seat of its own is
+taken:
+
+```yaml
+---
+harness: pi
+model: forgestruck-default
+fallback:
+  - harness: claude
+    model: claude-sonnet-5-5
+---
+```
+
+`machinist agent` takes a seat on the agent's own harness if one is free,
+otherwise on the first fallback that is installed and has a free seat (a
+harness with no limit always has one). When every choice is limited and full,
+it waits, saying so in the job's output. A step that names its own `harness`
+runs on it, with no fallback. The job's usage records the harness and model
+that actually ran.
+
+The Jobs page shows the agents running now on each harness beside its title,
+counting the harness each step actually chose.
+
 #### The backlog on the Board
 
 A step can report the issues it has not started by leaving `backlog.json` in

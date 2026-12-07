@@ -533,9 +533,9 @@ func TestPostgresMigrationV10AddsPendingTriggersTable(t *testing.T) {
 }
 
 func TestPostgresMigrationV11AddsBaseBranchColumns(t *testing.T) {
-	last := postgresMigrations[len(postgresMigrations)-1]
+	last := postgresMigrations[len(postgresMigrations)-2]
 	if last.version != 11 {
-		t.Fatalf("latest postgres migration = v%d, want v11", last.version)
+		t.Fatalf("postgres migration = v%d, want v11", last.version)
 	}
 	joined := strings.Join(last.statements, "\n")
 	for _, want := range []string{
@@ -808,5 +808,12 @@ func TestConcurrentIssueContentionInRerunAndReply(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPostgresMigrationV12RecordsTheRunningAgent(t *testing.T) {
+	last := postgresMigrations[len(postgresMigrations)-1]
+	if last.version != 12 || !strings.Contains(strings.Join(last.statements, "\n"), `ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS agent`) {
+		t.Fatalf("latest postgres migration = %+v", last)
 	}
 }

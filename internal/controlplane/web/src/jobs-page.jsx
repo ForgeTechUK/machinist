@@ -4,10 +4,11 @@ import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
 import { AgentBadges } from "./agent-badge.jsx";
+import { HarnessMark } from "./harness-mark.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
-  backlogLink, backlogOf, lastDispatch, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
+  backlogLink, backlogOf, lastDispatch, runningByHarness, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
   mergeGateRisk, newestFirst, orderSources, paginationOf, quickCounts, quickFilters, runningJobs,
   showsBacklog, sourceLabel, sourcesOf, ticketsPath,
 } from "./jobs.js";
@@ -82,7 +83,7 @@ function NowDoing({ job, now }) {
   const since = Date.parse(job.step_started_at || job.started_at);
   return <div className="board-card-now">
     {job.step && <span className="board-card-step">{job.step}{Number.isFinite(since) && <> · {formatDuration(now - since)}</>}</span>}
-    <AgentBadges agents={job.agents} />
+    <AgentBadges agents={job.running_agent ? [job.running_agent] : job.agents} />
     {job.action && <span className="board-card-action" title={job.action}>{job.action}</span>}
   </div>;
 }
@@ -441,6 +442,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
 
   const progress = runningJobs(runners);
   const running = new Set(progress.keys());
+  const perHarness = runningByHarness(runners);
 
   function choose(next) {
     setView(next);
@@ -525,6 +527,9 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     <header className="page-head">
       <div className="page-head-title">
         <h1>Jobs</h1>
+        {perHarness.length > 0 && <span className="running-harnesses" aria-label="Agents running now, by harness">
+          {perHarness.map(({ harness, count }) => <span key={harness} className="running-harness" data-harness={harness} title={`${count} ${harness} agent${count === 1 ? "" : "s"} running`}><HarnessMark harness={harness} className="agent-badge-mark" />{harness}<b>{count}</b></span>)}
+        </span>}
         {showRefreshing && <span className="page-refresh" role="status" aria-label="Refreshing Jobs" title="Refreshing"><RefreshCw className="size-3.5 state-working" aria-hidden="true" /></span>}
       </div>
       <div className="page-actions">

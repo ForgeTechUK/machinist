@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ func TestParseAgentReadsFrontMatterAndPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if agent != (Agent{Name: "review", Harness: "codex", Model: "gpt-5", Program: "/opt/bin/codex", Prompt: "Review the branch."}) {
+	if !reflect.DeepEqual(agent, Agent{Name: "review", Harness: "codex", Model: "gpt-5", Program: "/opt/bin/codex", Prompt: "Review the branch."}) {
 		t.Fatalf("agent = %+v", agent)
 	}
 	args, stdin := agent.Command("Rules.", "Fix it.")
@@ -244,7 +245,7 @@ func TestAgentOverrideAndMergeOverride(t *testing.T) {
 	base := Agent{Name: "review", Harness: "codex", Model: "gpt-5", Program: "/opt/codex", Prompt: "Review."}
 
 	same, err := base.Override("", "")
-	if err != nil || same != base {
+	if err != nil || !reflect.DeepEqual(same, base) {
 		t.Fatalf("no override: %+v, err = %v", same, err)
 	}
 
@@ -254,7 +255,7 @@ func TestAgentOverrideAndMergeOverride(t *testing.T) {
 	}
 
 	sameHarness, err := base.Override("codex", "")
-	if err != nil || sameHarness != base {
+	if err != nil || !reflect.DeepEqual(sameHarness, base) {
 		t.Fatalf("same harness: %+v, err = %v", sameHarness, err)
 	}
 

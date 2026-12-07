@@ -372,3 +372,17 @@ export function lastDispatch(backlogs = []) {
   }
   return newest;
 }
+
+// runningByHarness counts the agents running now on each harness, across
+// every runner, busiest first: [{ harness, count }]. It counts the harness a
+// step actually chose, so a fallback counts as what it ran on.
+export function runningByHarness(runners = []) {
+  const counts = new Map();
+  for (const runner of runners || []) {
+    for (const job of runner?.jobs || []) {
+      const harness = job?.running_agent?.harness;
+      if (harness) counts.set(harness, (counts.get(harness) || 0) + 1);
+    }
+  }
+  return [...counts].map(([harness, count]) => ({ harness, count })).sort((a, b) => b.count - a.count || a.harness.localeCompare(b.harness));
+}

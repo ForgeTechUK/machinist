@@ -44,6 +44,9 @@ type RunnerJob struct {
 	Harness string           `json:"harness,omitempty"`
 	Model   string           `json:"model,omitempty"`
 	Agents  []protocol.Agent `json:"agents,omitempty"`
+	// RunningAgent is the agent the step is running now, on the harness it
+	// actually chose (a fallback, when its own was full).
+	RunningAgent *protocol.Agent `json:"running_agent,omitempty"`
 }
 
 // Queue is the runs no runner has taken yet.
@@ -129,7 +132,7 @@ func (s *Store) Fleet(ctx context.Context) ([]Runner, Queue, error) {
 		byName[runners[index].Name] = &runners[index]
 	}
 	rows, err := s.q().QueryContext(ctx, `SELECT r.runner,r.id,r.ticket_id,t.title,t.agent,COALESCE(t.harness,''),COALESCE(t.model,''),r.kind,r.reviewer,r.started_at,
-  COALESCE(p.step,''),p.step_started_at,COALESCE(p.action,'')
+  COALESCE(p.step,''),p.step_started_at,COALESCE(p.action,''),COALESCE(p.agent,'')
   FROM runs r JOIN tickets t ON t.id=r.ticket_id LEFT JOIN run_progress p ON p.run=r.id WHERE r.status=? ORDER BY r.started_at`, RunRunning)
 	if err != nil {
 		return nil, Queue{}, err
@@ -139,9 +142,11 @@ func (s *Store) Fleet(ctx context.Context) ([]Runner, Queue, error) {
 		var runner string
 		var job RunnerJob
 		var started, stepStarted sql.NullString
-		if err := rows.Scan(&runner, &job.RunID, &job.TicketID, &job.Title, &job.Preset, &job.Harness, &job.Model, &job.Kind, &job.Reviewer, &started, &job.Step, &stepStarted, &job.Action); err != nil {
+		var agent string
+		if err := rows.Scan(&runner, &job.RunID, &job.TicketID, &job.Title, &job.Preset, &job.Harness, &job.Model, &job.Kind, &job.Reviewer, &started, &job.Step, &stepStarted, &job.Action, &agent); err != nil {
 			return nil, Queue{}, err
 		}
+		job.RunningAgent = RunningAgent(agent)
 		job.StepStartedAt = parseTime(stepStarted)
 		if at := parseTime(started); at != nil {
 			job.StartedAt = *at

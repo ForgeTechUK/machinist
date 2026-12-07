@@ -26,7 +26,10 @@ const (
 // a pipe read ended, not at the end of a line.
 type progress struct {
 	step, stepStartedAt, action, partial string
-	changed                              bool
+	// agent is the agent the step is running now, as "name harness model",
+	// from the lines harness.AgentStartLine writes; empty between agents.
+	agent   string
+	changed bool
 }
 
 // note moves progress on by one stored event. Only a step's start and its
@@ -35,7 +38,7 @@ func (p *progress) note(event protocol.RunEvent) {
 	switch {
 	case event.Type == "step.started":
 		p.step, _ = strings.CutPrefix(event.Message, "name=")
-		p.stepStartedAt, p.action, p.partial, p.changed = event.Time, "", "", true
+		p.stepStartedAt, p.action, p.partial, p.agent, p.changed = event.Time, "", "", "", true
 	case event.Type == "process.output" && event.Encoding == "base64" && (event.Stream == "" || event.Stream == "stdout"):
 		data, err := base64.StdEncoding.DecodeString(event.Data)
 		if err != nil {
@@ -45,6 +48,9 @@ func (p *progress) note(event protocol.RunEvent) {
 		end := strings.LastIndexByte(text, '\n')
 		if action := lastAction(text[:end+1]); action != "" {
 			p.action = action
+		}
+		if agent, ok := lastAgent(text[:end+1]); ok {
+			p.agent = agent
 		}
 		p.partial = text[end+1:]
 		if len(p.partial) > maxPartial {
@@ -68,10 +74,37 @@ func lastAction(text string) string {
 	return found
 }
 
+// lastAgent is the agent the last agent line in text started, or empty when
+// that line says the agent is done. ok is false when text has no agent line.
+func lastAgent(text string) (found string, ok bool) {
+	for _, line := range strings.Split(text, "\n") {
+		if agent, seen := harness.ParseAgentLine(line); seen && utf8.ValidString(line) {
+			found, ok = strings.TrimSpace(agent.Name+" "+agent.Harness+" "+agent.Model), true
+		}
+	}
+	if runes := []rune(found); len(runes) > maxAction {
+		found = string(runes[:maxAction])
+	}
+	return found, ok
+}
+
+// RunningAgent reads the agent a progress row names, or nil.
+func RunningAgent(stored string) *protocol.Agent {
+	fields := strings.Fields(stored)
+	if len(fields) < 2 {
+		return nil
+	}
+	agent := &protocol.Agent{Name: fields[0], Harness: fields[1]}
+	if len(fields) > 2 {
+		agent.Model = strings.Join(fields[2:], " ")
+	}
+	return agent
+}
+
 func loadProgress(ctx context.Context, tx querier, runID string) (progress, error) {
 	var p progress
 	var started sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT step,step_started_at,action,partial FROM run_progress WHERE run=?`, runID).Scan(&p.step, &started, &p.action, &p.partial)
+	err := tx.QueryRowContext(ctx, `SELECT step,step_started_at,action,partial,agent FROM run_progress WHERE run=?`, runID).Scan(&p.step, &started, &p.action, &p.partial, &p.agent)
 	if err == sql.ErrNoRows {
 		return progress{}, nil
 	}
@@ -83,9 +116,9 @@ func saveProgress(ctx context.Context, tx querier, runID string, p progress) err
 	if !p.changed {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO run_progress(run,step,step_started_at,action,partial) VALUES(?,?,?,?,?)
-  ON CONFLICT(run) DO UPDATE SET step=excluded.step,step_started_at=excluded.step_started_at,action=excluded.action,partial=excluded.partial`,
-		runID, p.step, nullable(p.stepStartedAt), p.action, p.partial)
+	_, err := tx.ExecContext(ctx, `INSERT INTO run_progress(run,step,step_started_at,action,partial,agent) VALUES(?,?,?,?,?,?)
+  ON CONFLICT(run) DO UPDATE SET step=excluded.step,step_started_at=excluded.step_started_at,action=excluded.action,partial=excluded.partial,agent=excluded.agent`,
+		runID, p.step, nullable(p.stepStartedAt), p.action, p.partial, p.agent)
 	return err
 }
 

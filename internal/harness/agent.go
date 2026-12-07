@@ -27,6 +27,15 @@ type Agent struct {
 	// arguments stay the harness's own. Its key in the file is command.
 	Program string
 	Prompt  string
+	// Fallbacks are the harnesses, with their models, to run instead when
+	// every seat of this one is taken (see Seats). Its key is fallback.
+	Fallbacks []Choice
+}
+
+// Choice is one harness and model an agent may run on.
+type Choice struct {
+	Harness string `yaml:"harness"`
+	Model   string `yaml:"model"`
 }
 
 const fence = "---\n"
@@ -46,9 +55,10 @@ func ParseAgent(name, body string) (Agent, error) {
 		prompt = ""
 	}
 	var settings struct {
-		Harness string `yaml:"harness"`
-		Model   string `yaml:"model"`
-		Command string `yaml:"command"`
+		Harness  string   `yaml:"harness"`
+		Model    string   `yaml:"model"`
+		Command  string   `yaml:"command"`
+		Fallback []Choice `yaml:"fallback"`
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader([]byte(front)))
 	decoder.KnownFields(true)
@@ -58,10 +68,15 @@ func ParseAgent(name, body string) (Agent, error) {
 	if _, ok := Find(settings.Harness); !ok {
 		return Agent{}, fmt.Errorf("harness must be one of %s, not %q", strings.Join(Names(), ", "), settings.Harness)
 	}
+	for _, choice := range settings.Fallback {
+		if _, ok := Find(choice.Harness); !ok {
+			return Agent{}, fmt.Errorf("fallback harness must be one of %s, not %q", strings.Join(Names(), ", "), choice.Harness)
+		}
+	}
 	if strings.TrimSpace(prompt) == "" {
 		return Agent{}, errors.New("the prompt after the front matter is empty")
 	}
-	return Agent{Name: name, Harness: settings.Harness, Model: settings.Model, Program: settings.Command, Prompt: strings.TrimSpace(prompt)}, nil
+	return Agent{Name: name, Harness: settings.Harness, Model: settings.Model, Program: settings.Command, Prompt: strings.TrimSpace(prompt), Fallbacks: settings.Fallback}, nil
 }
 
 // MergeOverride applies an override harness and/or model on top of a base
@@ -94,6 +109,8 @@ func (a Agent) Override(harnessName, model string) (Agent, error) {
 			a.Model = ""
 			a.Program = ""
 		}
+		// A step that names its harness runs on it, with no fallback.
+		a.Fallbacks = nil
 	}
 	if model != "" {
 		a.Model = model
