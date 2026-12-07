@@ -9,13 +9,14 @@ import (
 
 // Pi runs the Pi coding agent in print mode and reads its --mode json events.
 // The task is the last argument, since Pi reads its message from the command
-// line.
+// line. Pi keeps its session under ~/.pi/agent/sessions/ (no --no-session),
+// as Claude Code keeps its transcript, so a step's run can be reviewed later.
 type Pi struct{}
 
 func (Pi) Name() string { return "pi" }
 
 func (Pi) Command(request Request) ([]string, string) {
-	args := []string{"pi", "--print", "--mode", "json", "--no-session", "--append-system-prompt", request.System}
+	args := []string{"pi", "--print", "--mode", "json", "--append-system-prompt", request.System}
 	if request.Model != "" {
 		args = append(args, "--model", request.Model)
 	}

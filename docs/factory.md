@@ -469,7 +469,7 @@ tokens and cost the harness reports. The step fails when the agent exits non-zer
 | --- | --- |
 | `claude` | `claude --print --output-format stream-json` with the system prompt appended to Claude Code's own |
 | `codex` | `codex exec --json`, with the system prompt first in the message, since Codex takes no separate one |
-| `pi` | `pi --print --mode json --no-session` with the system prompt appended to Pi's own |
+| `pi` | `pi --print --mode json` (it keeps its session under `~/.pi/agent/sessions/`) with the system prompt appended to Pi's own |
 | `agy` | Google's Antigravity CLI: `agy --print <prompt> --output-format stream-json --dangerously-skip-permissions`, with the system prompt first in the prompt, since agy takes no separate one. Gemini models such as `gemini-4-neon-high`. agy reports tokens but no cost |
 
 The web app shows which agent runs each step, on which harness and model: on the New job
