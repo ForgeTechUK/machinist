@@ -664,7 +664,7 @@ docker_guard:
 A machine with its own tested scripts can run the daemon instead. The runner
 calls `up <run> <max-runtime-seconds>` before the first step, takes the
 `DOCKER_HOST=unix://...` it prints last, gives it to every step, agent steps
-included, and calls `down <run>` after the run reports. The machine then
+included (with `MACHINIST_DOCKER_OWN=1`, so scripts know no other job shares it), and calls `down <run>` after the run reports. The machine then
 runs its own janitor, so the runner's does nothing:
 
 ```yaml

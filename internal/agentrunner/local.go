@@ -111,7 +111,10 @@ func (l *Local) Execute(ctx context.Context, request runner.RunRequest) runner.R
 		defer daemon.Stop()
 		workspace.Environment = append(workspace.Environment,
 			"DOCKER_HOST=unix://"+daemon.Socket,
-			"TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="+daemon.Socket)
+			"TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="+daemon.Socket,
+			// The run's Docker is its own: steps need no lock or clean-up
+			// for other jobs' sake.
+			"MACHINIST_DOCKER_OWN=1")
 	} else if l.config.DockerGuard.Enabled {
 		// The guard's socket path must fit a unix socket's 107 bytes.
 		socket := filepath.Join(root, "docker.sock")

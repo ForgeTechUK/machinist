@@ -300,12 +300,12 @@ func TestLocalRootlessGivesEachRunItsOwnDockerAndStopsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := t.TempDir()
-	result := local.Execute(t.Context(), localRequest(runner.Step{Name: "look", Run: "printf '%s\\n%s' \"$DOCKER_HOST\" \"$TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE\" > " + output + "/docker"}))
+	result := local.Execute(t.Context(), localRequest(runner.Step{Name: "look", Run: "printf '%s\\n%s\\n%s' \"$DOCKER_HOST\" \"$TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE\" \"$MACHINIST_DOCKER_OWN\" > " + output + "/docker"}))
 	if result.State != runner.StateSucceeded {
 		t.Fatalf("result = %+v", result)
 	}
 	seen, _ := os.ReadFile(filepath.Join(output, "docker"))
-	if string(seen) != "unix://"+socket+"\n"+socket {
+	if string(seen) != "unix://"+socket+"\n"+socket+"\n1" {
 		t.Fatalf("the step saw %q, want the run's own daemon for both", seen)
 	}
 	got, _ := os.ReadFile(log)
