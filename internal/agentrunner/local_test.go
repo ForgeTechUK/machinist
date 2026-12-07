@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
+	"github.com/owainlewis/machinist/internal/dockerguard"
 	"github.com/owainlewis/machinist/internal/runner"
 )
 
@@ -259,5 +260,90 @@ func TestLocalGivesEachRunAGuardedDockerSocketAndSweepsItAfter(t *testing.T) {
 	swept := strings.Join(calls, "\n")
 	if !strings.Contains(swept, "GET /containers/json") || !strings.Contains(swept, localRun) {
 		t.Fatalf("after the run the runner asked Docker:\n%s\nwant a sweep of this run's containers", swept)
+	}
+}
+
+func TestLocalRootlessGivesEachRunItsOwnDockerAndStopsIt(t *testing.T) {
+	data, err := os.MkdirTemp("", "rl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(data) })
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	for _, name := range []string{"systemd-run", "systemctl"} {
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> " + log + "\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The run's daemon: the fake systemd-run starts nothing, so the test
+	// answers on the socket the runner will give the run.
+	socket := filepath.Join(data, "work", localRun, "docker", "d.sock")
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("OK")) })}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	t.Setenv("GH_TOKEN", "fixture-github")
+	local, err := NewLocal(config.Runner{DataDirectory: data, Slots: 1, DockerGuard: config.DockerGuard{
+		Enabled: true, Mode: "rootless",
+		Rootless: dockerguard.Rootless{SystemdRun: filepath.Join(bin, "systemd-run"), Systemctl: filepath.Join(bin, "systemctl"), Remove: []string{"rm", "-rf"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := t.TempDir()
+	result := local.Execute(t.Context(), localRequest(runner.Step{Name: "look", Run: "printf '%s\\n%s' \"$DOCKER_HOST\" \"$TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE\" > " + output + "/docker"}))
+	if result.State != runner.StateSucceeded {
+		t.Fatalf("result = %+v", result)
+	}
+	seen, _ := os.ReadFile(filepath.Join(output, "docker"))
+	if string(seen) != "unix://"+socket+"\n"+socket {
+		t.Fatalf("the step saw %q, want the run's own daemon for both", seen)
+	}
+	got, _ := os.ReadFile(log)
+	if !strings.Contains(string(got), "--unit=machinist-docker-"+localRun) || !strings.Contains(string(got), "systemctl --user stop machinist-docker-"+localRun) {
+		t.Fatalf("calls:\n%s\nwant the run's unit started and stopped", got)
+	}
+	if _, err := os.Stat(filepath.Join(data, "work", localRun)); !os.IsNotExist(err) {
+		t.Fatalf("the run's folder is still there: %v", err)
+	}
+}
+
+func TestLocalRootlessJanitorLeavesRunningRuns(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho \"$*\" >> "+log+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	local, data := newLocal(t, config.Runner{DockerGuard: config.DockerGuard{
+		Enabled: true, Mode: "rootless",
+		Rootless: dockerguard.Rootless{Systemctl: filepath.Join(bin, "systemctl"), Remove: []string{"rm", "-rf"}},
+	}})
+	for _, run := range []string{"t_running", "t_crashed"} {
+		if err := os.MkdirAll(filepath.Join(data, "work", run, "docker"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local.active.Store("t_running", true)
+	var out strings.Builder
+	if err := local.SweepOrphans(t.Context(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "work", "t_crashed", "docker")); !os.IsNotExist(err) {
+		t.Fatal("the crashed run's Docker folder is still there")
+	}
+	if _, err := os.Stat(filepath.Join(data, "work", "t_running", "docker")); err != nil {
+		t.Fatalf("the running run's Docker folder was removed: %v", err)
+	}
+	if !strings.Contains(out.String(), "stopped the Docker of 1 ended run") {
+		t.Fatalf("log = %q", out.String())
 	}
 }

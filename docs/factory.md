@@ -630,6 +630,37 @@ docker_guard:
   reboot). Another runner's work on the same machine has another
   `machinist.runner` label, so it stays.
 
+#### A Docker daemon per job (rootless)
+
+The proxy shares one Docker, its images and its build cache. For full
+separation, `mode: rootless` gives each run a rootless Docker daemon of its
+own, with its data in the run's folder:
+
+```yaml
+docker_guard:
+  enabled: true
+  mode: rootless
+  rootless:
+    mirror: http://registry-mirror:5000   # optional pull-through cache
+    max_runtime: 8h                       # systemd stops it after this, whatever happens
+```
+
+- The runner starts `dockerd-rootless.sh` as a transient systemd user unit,
+  `machinist-docker-<run>`, and points `DOCKER_HOST` and
+  `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` at it. Nothing the run makes is
+  visible to any other run.
+- When the run ends, the runner stops the unit, which stops every container
+  in it, and deletes the daemon's folder.
+- If the runner itself dies, systemd still stops the unit at `max_runtime`.
+  When the runner starts, and every 5 minutes after, a janitor stops the
+  unit and folder of every run that is no longer running.
+- The runner's user needs rootless Docker's prerequisites (`uidmap`, subuid
+  and subgid ranges, `slirp4netns` or `pasta`), `dockerd-rootless.sh` and
+  `rootlesskit` on `PATH`, and lingering (`loginctl enable-linger`), so its
+  systemd user manager runs without a login.
+- Each daemon has its own image store, so use a mirror to keep pulls fast,
+  and allow disk for the images each running job pulls.
+
 #### The backlog on the Board
 
 A step can report the issues it has not started by leaving `backlog.json` in

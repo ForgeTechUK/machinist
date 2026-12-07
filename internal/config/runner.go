@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/owainlewis/machinist/internal/dockerguard"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -155,6 +156,9 @@ func applyRunnerDefaults(runner Runner) (Runner, error) {
 	if runner.Reduce.Slots > 0 && len(runner.Reduce.WhenOut) == 0 {
 		return Runner{}, errors.New("reduce.when_out must name the harnesses whose credit running out reduces the slots")
 	}
+	if mode := runner.DockerGuard.Mode; mode != "" && mode != "proxy" && mode != "rootless" {
+		return Runner{}, fmt.Errorf("docker_guard.mode must be proxy or rootless, not %q", mode)
+	}
 	if runner.DataDirectory == "" {
 		runner.DataDirectory = filepath.FromSlash(defaultRunnerData)
 	}
@@ -203,9 +207,16 @@ type Reduce struct {
 	Slots   int      `yaml:"slots"`
 }
 
-// DockerGuard turns on the per-run Docker socket. Socket is the machine's
-// Docker socket, /var/run/docker.sock when empty.
+// DockerGuard turns on the per-run Docker. Mode "proxy" (the default) puts
+// a guarded socket in front of the machine's Docker; Socket is that Docker,
+// /var/run/docker.sock when empty. Mode "rootless" gives each run a rootless
+// Docker daemon of its own, set up by Rootless.
 type DockerGuard struct {
-	Enabled bool   `yaml:"enabled"`
-	Socket  string `yaml:"socket"`
+	Enabled  bool                 `yaml:"enabled"`
+	Mode     string               `yaml:"mode"`
+	Socket   string               `yaml:"socket"`
+	Rootless dockerguard.Rootless `yaml:"rootless"`
 }
+
+// RootlessMode reports whether each run gets a Docker daemon of its own.
+func (g DockerGuard) RootlessMode() bool { return g.Enabled && g.Mode == "rootless" }

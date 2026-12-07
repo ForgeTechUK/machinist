@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
@@ -25,6 +26,10 @@ var loginAllowlist = []string{"USER", "LOGNAME"}
 type Local struct {
 	config config.Runner
 	getenv func(string) string
+	// active holds the runs running here, for the rootless Docker janitor.
+	active sync.Map
+	// janitorEvery is how often the janitor looks for ended runs' Docker.
+	janitorEvery time.Duration
 }
 
 // NewLocal checks that every variable this runner passes to steps is set.
@@ -94,7 +99,20 @@ func (l *Local) Execute(ctx context.Context, request runner.RunRequest) runner.R
 	if err != nil {
 		return failure(err)
 	}
-	if l.config.DockerGuard.Enabled {
+	if l.config.DockerGuard.RootlessMode() {
+		l.active.Store(request.RunID, true)
+		defer l.active.Delete(request.RunID)
+		daemon, err := l.config.DockerGuard.Rootless.Start(ctx, filepath.Join(root, "docker"), request.RunID)
+		if err != nil {
+			return failure(err)
+		}
+		// Stop before root is removed: the daemon's files belong to the
+		// run's mapped users, which only Stop can delete.
+		defer daemon.Stop()
+		workspace.Environment = append(workspace.Environment,
+			"DOCKER_HOST=unix://"+daemon.Socket,
+			"TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="+daemon.Socket)
+	} else if l.config.DockerGuard.Enabled {
 		// The guard's socket path must fit a unix socket's 107 bytes.
 		socket := filepath.Join(root, "docker.sock")
 		if len(socket) > 100 {
@@ -137,7 +155,29 @@ func (l *Local) runnerID() string {
 
 // SweepOrphans removes what this runner's runs left in Docker before it
 // stopped: at start, none of its runs is running.
+// In rootless mode it also starts the janitor, which every few minutes stops
+// the Docker of any run that is no longer running here, until ctx ends.
 func (l *Local) SweepOrphans(ctx context.Context, log io.Writer) error {
+	if l.config.DockerGuard.RootlessMode() {
+		l.janitor(ctx, log)
+		go func() {
+			every := l.janitorEvery
+			if every <= 0 {
+				every = 5 * time.Minute
+			}
+			ticker := time.NewTicker(every)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					l.janitor(ctx, log)
+				}
+			}
+		}()
+		return nil
+	}
 	if !l.config.DockerGuard.Enabled {
 		return nil
 	}
@@ -146,4 +186,15 @@ func (l *Local) SweepOrphans(ctx context.Context, log io.Writer) error {
 		fmt.Fprintf(log, "machinist: removed %d Docker object(s) left by this runner's earlier runs\n", removed)
 	}
 	return err
+}
+
+func (l *Local) janitor(ctx context.Context, log io.Writer) {
+	work := filepath.Join(l.config.DataDirectory, "work")
+	removed := l.config.DockerGuard.Rootless.Janitor(ctx, work, func(run string) bool {
+		_, ok := l.active.Load(run)
+		return ok
+	})
+	if len(removed) > 0 {
+		fmt.Fprintf(log, "machinist: stopped the Docker of %d ended run(s)\n", len(removed))
+	}
 }
