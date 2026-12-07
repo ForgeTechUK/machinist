@@ -1011,3 +1011,98 @@ a.source:hover span { text-decoration: underline; }
 }
 
 
+/* ForgeStruck's dark theme ("the control room", DESIGN.md) over Machinist's
+   web UI: the blue-black ground, warm off-white ink, the blued-steel rail,
+   Instrument Sans, single-pixel rules, zero radius and no shadows. Machinist
+   is dark only, so only the dark tokens are used. Values are the design
+   system's (.impeccable/design.json); keep them in step with it. */
+
+@theme inline {
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  --fs-ground: #12161d;
+  --fs-ground-shade: #181e28;
+  --fs-ink: #e6e1d6;
+  --fs-ink-muted: #9aa1ab;
+  --fs-rule: #c9c4b9;
+  --fs-rule-soft: #2a3240;
+  --fs-rail: #22406e;
+  --fs-rail-rule: #36588d;
+  --fs-rail-ink: #eef2f8;
+  --fs-rail-ink-muted: #b4c3da;
+  --fs-primary: #a9bcd8;
+  --fs-primary-hover: #c3d2e8;
+  --fs-primary-ink: #0c1422;
+  --fs-rust-band: #2b2018;
+  --fs-rust-ink: #f0a46b;
+  --fs-focus: #8fb6f0;
+
+  --sidebar: var(--fs-rail);
+  --background: var(--fs-ground);
+  --surface: var(--fs-ground);
+  --surface-raised: var(--fs-ground-shade);
+  --muted: var(--fs-ground-shade);
+  --border: var(--fs-rule-soft);
+  --border-subtle: var(--fs-rule-soft);
+  --specular: none;
+  --shadow-xs: none;
+  --foreground: var(--fs-ink);
+  --muted-foreground: var(--fs-ink-muted);
+  --faint: var(--fs-ink-muted);
+  --primary: var(--fs-primary);
+  --primary-foreground: var(--fs-primary-ink);
+  --ring: var(--fs-focus);
+  /* Status is said in words and by form; colour only backs it up. Failure
+     is the rust ink on the rust band; a warning is an open matter, the
+     ground-shade band with ink (DESIGN.md's alert); done is emerald. */
+  --success: #03a14a;
+  --success-soft: color-mix(in srgb, #03a14a 14%, transparent);
+  --warning: var(--fs-rule);
+  --warning-soft: var(--fs-ground-shade);
+  --info: var(--fs-primary);
+  --info-soft: color-mix(in srgb, var(--fs-primary) 12%, transparent);
+  --review: var(--fs-focus);
+  --review-soft: color-mix(in srgb, var(--fs-focus) 12%, transparent);
+  --danger: var(--fs-rust-ink);
+  --danger-soft: var(--fs-rust-band);
+  /* Charts may use the dark route colours, as lines and squares. */
+  --chart-1: #3f82f0;
+  --chart-2: #c9690c;
+  --chart-3: #76c341;
+  --chart-4: #ba92fd;
+}
+
+body { font-size: 14px; letter-spacing: 0; font-feature-settings: normal; }
+
+/* Square and flat: zero radius everywhere, no drop shadows or glows. The
+   inset one-pixel shadows Machinist draws as borders stay: they are rules. */
+*, *::before, *::after { border-radius: 0 !important; }
+.brand-mark, .field-control:focus, .run-card, .toast, .popover, [class*="shadow-"] { box-shadow: none !important; }
+.list, .list-card, .panel { box-shadow: none; }
+
+/* Ruled, not boxed: a panel is opened by a rule, on the ground itself. */
+.list, .list-card, .panel { background: var(--fs-ground); }
+
+/* The rail is the one large tonal surface: blued steel, with rail ink. */
+.app-sidebar {
+  --foreground: var(--fs-rail-ink);
+  --muted-foreground: var(--fs-rail-ink-muted);
+  --faint: var(--fs-rail-ink-muted);
+  --border: var(--fs-rail-rule);
+  --muted: color-mix(in srgb, var(--fs-rail-ink) 10%, transparent);
+  --primary: var(--fs-rail-ink);
+  --ring: var(--fs-focus);
+  border-right-color: var(--fs-rail-rule);
+  color: var(--fs-rail-ink);
+}
+.app-sidebar .nav-item:hover { background: var(--fs-rail-rule); color: var(--fs-rail-ink); }
+.app-sidebar .nav-item-active { background: var(--fs-rail-rule); color: var(--fs-rail-ink); }
+
+.brand { align-items: flex-end; gap: 8px; }
+.brand-lockup { display: block; height: 22px; width: auto; }
+.brand-caption { color: var(--muted-foreground); font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; padding-bottom: 3px; }
+
+/* Primary buttons: the dark primary with its own ink, square. */
+::selection { background: color-mix(in srgb, var(--fs-primary) 30%, transparent); }
