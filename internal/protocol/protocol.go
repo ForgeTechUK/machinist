@@ -90,6 +90,19 @@ var CheckpointControlFiles = []string{
 	"first-review.json",
 	"assumptions.md",
 	"merge-gate.json",
+	// The factory's files that one step writes and a later one reads: a run
+	// retried from a later step must see them, or a gate that keys on them
+	// (red-lock.json: "this job has locked tests") silently passes.
+	"ticket.json",
+	"red.json",
+	"red-lock.json",
+	"tier.json",
+	"held-findings.json",
+	"addressed.json",
+	"coverage.json",
+	"apply.json",
+	// Files over MaxControlFileBytes are left out, so a long log is not.
+	"lint.log",
 }
 
 // Checkpoint is the workspace state saved when a step after checkout fails or
