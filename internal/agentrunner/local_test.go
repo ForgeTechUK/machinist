@@ -3,10 +3,13 @@ package agentrunner
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -212,4 +215,49 @@ func bareRemote(t *testing.T) string {
 	gitCommand(t, seed, "commit", "--quiet", "--allow-empty", "-m", "init")
 	gitCommand(t, seed, "push", "--quiet", remote, "main")
 	return remote
+}
+
+func TestLocalGivesEachRunAGuardedDockerSocketAndSweepsItAfter(t *testing.T) {
+	dir, err := os.MkdirTemp("", "dk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	upstream := filepath.Join(dir, "docker.sock")
+	listener, err := net.Listen("unix", upstream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var calls []string
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+		mu.Unlock()
+		if r.URL.Path == "/volumes" {
+			_, _ = w.Write([]byte(`{"Volumes":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	output := t.TempDir()
+	local, _ := newLocal(t, config.Runner{DockerGuard: config.DockerGuard{Enabled: true, Socket: upstream}})
+	result := local.Execute(t.Context(), localRequest(runner.Step{Name: "look", Run: "printf '%s\\n%s' \"$DOCKER_HOST\" \"$TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE\" > " + output + "/docker"}))
+	if result.State != runner.StateSucceeded {
+		t.Fatalf("result = %+v", result)
+	}
+	seen, _ := os.ReadFile(filepath.Join(output, "docker"))
+	lines := strings.Split(string(seen), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "unix://") || strings.TrimPrefix(lines[0], "unix://") != lines[1] || lines[1] == upstream {
+		t.Fatalf("the step saw DOCKER_HOST and the Ryuk socket %q; want the run's own socket for both", seen)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	swept := strings.Join(calls, "\n")
+	if !strings.Contains(swept, "GET /containers/json") || !strings.Contains(swept, localRun) {
+		t.Fatalf("after the run the runner asked Docker:\n%s\nwant a sweep of this run's containers", swept)
+	}
 }

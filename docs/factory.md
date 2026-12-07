@@ -603,6 +603,33 @@ once either harness is back. The Jobs page shows each harness that is out and
 until when beside its title, and the reduced slots while a runner is down to
 them.
 
+#### One Docker, many jobs
+
+Jobs on one machine share its Docker, so one job's cleanup can remove what
+another is using. With `docker_guard` on, a local runner gives each run its
+own Docker socket, a proxy in front of the machine's, as `DOCKER_HOST` (and
+`TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`, so testcontainers' Ryuk goes through
+it too):
+
+```yaml
+docker_guard:
+  enabled: true
+  socket: /var/run/docker.sock   # the default
+```
+
+- Every container, network and volume the run creates, and every image it
+  builds, is labelled `machinist.run` (the run) and `machinist.runner` (the
+  runner).
+- The run may remove, stop, kill or disconnect only what carries its own run
+  label. It may not remove an image it didn't build, or prune images or the
+  build cache. A container, network or volume prune is narrowed to its own.
+  Anything else is refused with a 403 that says why.
+- When the run ends, however it ends (done, failed, timed out, cancelled),
+  the runner removes every container, network and volume labelled with it.
+- When the runner starts, it removes what its earlier runs left (a crash, a
+  reboot). Another runner's work on the same machine has another
+  `machinist.runner` label, so it stays.
+
 #### The backlog on the Board
 
 A step can report the issues it has not started by leaving `backlog.json` in

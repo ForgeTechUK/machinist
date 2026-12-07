@@ -62,8 +62,12 @@ type Runner struct {
 	// Reduce lowers the slots the runner takes work for while every harness
 	// it names is out of credit on this machine, so the free harness (such as
 	// pi on a local GPU) isn't queued behind. Work already running carries on.
-	Reduce    Reduce `yaml:"reduce"`
-	configDir string
+	Reduce Reduce `yaml:"reduce"`
+	// DockerGuard gives each run its own Docker socket in front of the
+	// machine's (dockerguard): a run may remove only what it created, and
+	// the runner removes all of it when the run ends.
+	DockerGuard DockerGuard `yaml:"docker_guard"`
+	configDir   string
 }
 
 func LoadRunner(path string) (Runner, error) {
@@ -197,4 +201,11 @@ func applyRunnerDefaults(runner Runner) (Runner, error) {
 type Reduce struct {
 	WhenOut []string `yaml:"when_out"`
 	Slots   int      `yaml:"slots"`
+}
+
+// DockerGuard turns on the per-run Docker socket. Socket is the machine's
+// Docker socket, /var/run/docker.sock when empty.
+type DockerGuard struct {
+	Enabled bool   `yaml:"enabled"`
+	Socket  string `yaml:"socket"`
 }

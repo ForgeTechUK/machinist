@@ -2,11 +2,16 @@ package agentrunner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
+	"github.com/owainlewis/machinist/internal/dockerguard"
 	"github.com/owainlewis/machinist/internal/runner"
 )
 
@@ -89,5 +94,56 @@ func (l *Local) Execute(ctx context.Context, request runner.RunRequest) runner.R
 	if err != nil {
 		return failure(err)
 	}
+	if l.config.DockerGuard.Enabled {
+		// The guard's socket path must fit a unix socket's 107 bytes.
+		socket := filepath.Join(root, "docker.sock")
+		if len(socket) > 100 {
+			socket = filepath.Join(os.TempDir(), "machinist-docker-"+request.RunID+".sock")
+		}
+		guard, err := dockerguard.Start(l.dockerSocket(), socket, request.RunID, l.runnerID())
+		if err != nil {
+			return failure(err)
+		}
+		defer func() {
+			guard.Close()
+			_ = os.Remove(socket)
+			// However the run ended, nothing it created in Docker outlives it.
+			sweep, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			defer cancel()
+			_, _ = dockerguard.Sweep(sweep, l.dockerSocket(), l.runnerID(), request.RunID)
+		}()
+		workspace.Environment = append(workspace.Environment,
+			"DOCKER_HOST=unix://"+socket,
+			// testcontainers' Ryuk mounts the socket it is told; it must be the
+			// run's, so what Ryuk removes is checked too.
+			"TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="+socket)
+	}
 	return runner.RunSteps(ctx, request, workspace, l.config.DataDirectory)
+}
+
+func (l *Local) dockerSocket() string {
+	if l.config.DockerGuard.Socket != "" {
+		return l.config.DockerGuard.Socket
+	}
+	return dockerguard.DefaultSocket
+}
+
+// runnerID names this runner in Docker labels: its data directory, hashed,
+// so two runners on one machine never sweep each other's work.
+func (l *Local) runnerID() string {
+	sum := sha256.Sum256([]byte(l.config.DataDirectory))
+	return hex.EncodeToString(sum[:6])
+}
+
+// SweepOrphans removes what this runner's runs left in Docker before it
+// stopped: at start, none of its runs is running.
+func (l *Local) SweepOrphans(ctx context.Context, log io.Writer) error {
+	if !l.config.DockerGuard.Enabled {
+		return nil
+	}
+	removed, err := dockerguard.Sweep(ctx, l.dockerSocket(), l.runnerID(), "")
+	if removed > 0 {
+		fmt.Fprintf(log, "machinist: removed %d Docker object(s) left by this runner's earlier runs\n", removed)
+	}
+	return err
 }
