@@ -39,6 +39,12 @@ type Rootless struct {
 	// Remove deletes the daemon's folder, whose files belong to the run's
 	// mapped users; rootlesskit rm -rf when empty.
 	Remove []string `yaml:"remove"`
+	// Up and Down hand the daemon to the machine's own scripts instead:
+	// Up <run> <max-runtime-seconds> starts it and prints its DOCKER_HOST
+	// (unix://...) as its last line; Down <run> stops it and removes all of
+	// it. The machine then runs its own janitor, so Janitor does nothing.
+	Up   []string `yaml:"up"`
+	Down []string `yaml:"down"`
 	// SystemdRun and Systemctl are the programs, for tests.
 	SystemdRun string `yaml:"-"`
 	Systemctl  string `yaml:"-"`
@@ -64,6 +70,7 @@ func or(value, fallback string) string {
 type Daemon struct {
 	Socket string
 	unit   string
+	run    string
 	dir    string
 	exec   string
 	r      Rootless
@@ -75,9 +82,13 @@ func (r Rootless) Start(ctx context.Context, dir, run string) (*Daemon, error) {
 	if run == "" || strings.ContainsAny(run, "/ \t\n") {
 		return nil, fmt.Errorf("dockerguard: bad run %q", run)
 	}
+	if len(r.Up) > 0 {
+		return r.startScript(ctx, run)
+	}
 	d := &Daemon{
 		Socket: socketIn(dir, run),
 		unit:   UnitPrefix + run,
+		run:    run,
 		dir:    dir,
 		// containerd's sockets live under the exec root and must fit a unix
 		// socket's 107 bytes, so it is short and outside the run directory.
@@ -91,10 +102,7 @@ func (r Rootless) Start(ctx context.Context, dir, run string) (*Daemon, error) {
 	if len(command) == 0 {
 		command = []string{"dockerd-rootless.sh"}
 	}
-	maxRuntime := r.MaxRuntime
-	if maxRuntime <= 0 {
-		maxRuntime = 8 * time.Hour
-	}
+	maxRuntime := r.maxRuntime()
 	args := []string{"--user", "--unit=" + d.unit, "--collect", "--quiet",
 		fmt.Sprintf("--property=RuntimeMaxSec=%d", int(maxRuntime.Seconds())),
 		"--property=KillMode=control-group", "--"}
@@ -108,14 +116,48 @@ func (r Rootless) Start(ctx context.Context, dir, run string) (*Daemon, error) {
 		d.Stop()
 		return nil, fmt.Errorf("dockerguard: start the run's Docker: %v: %s", err, bytes.TrimSpace(output))
 	}
+	if err := d.wait(ctx); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func (r Rootless) maxRuntime() time.Duration {
+	if r.MaxRuntime <= 0 {
+		return 8 * time.Hour
+	}
+	return r.MaxRuntime
+}
+
+func (r Rootless) startScript(ctx context.Context, run string) (*Daemon, error) {
+	d := &Daemon{unit: UnitPrefix + run, run: run, r: r}
+	args := append(append([]string{}, r.Up[1:]...), run, fmt.Sprint(int(r.maxRuntime().Seconds())))
+	output, err := exec.CommandContext(ctx, r.Up[0], args...).Output()
+	if err != nil {
+		d.Stop()
+		return nil, fmt.Errorf("dockerguard: start the run's Docker: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	host := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "DOCKER_HOST=")
+	socket, ok := strings.CutPrefix(host, "unix://")
+	if !ok || socket == "" {
+		d.Stop()
+		return nil, fmt.Errorf("dockerguard: %s printed %q, want DOCKER_HOST=unix://<socket> last", r.Up[0], host)
+	}
+	d.Socket = socket
+	return d, d.wait(ctx)
+}
+
+// wait waits for the daemon to answer, and stops it if it doesn't.
+func (d *Daemon) wait(ctx context.Context) error {
 	deadline := time.Now().Add(ready)
 	for {
 		if ping(ctx, d.Socket) == nil {
-			return d, nil
+			return nil
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			d.Stop()
-			return nil, fmt.Errorf("dockerguard: the run's Docker didn't answer within %s (journalctl --user -u %s)", ready, d.unit)
+			return fmt.Errorf("dockerguard: the run's Docker didn't answer within %s (journalctl --user -u %s)", ready, d.unit)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -145,6 +187,12 @@ func (d *Daemon) Stop() {
 	if d == nil {
 		return
 	}
+	if len(d.r.Down) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_ = exec.CommandContext(ctx, d.r.Down[0], append(append([]string{}, d.r.Down[1:]...), d.run)...).Run()
+		return
+	}
 	d.r.stop(d.unit, d.dir, d.exec)
 }
 
@@ -172,6 +220,9 @@ func (r Rootless) stop(unit, dir, execRoot string) {
 // UnitPrefix<run>, and run folders <work>/<run>/docker, where active says
 // whether a run is running here. It returns what it removed.
 func (r Rootless) Janitor(ctx context.Context, work string, active func(run string) bool) []string {
+	if len(r.Up) > 0 {
+		return nil
+	}
 	var removed []string
 	output, _ := exec.CommandContext(ctx, r.systemctl(), "--user", "list-units", "--all", "--plain", "--no-legend", UnitPrefix+"*").Output()
 	scanner := bufio.NewScanner(bytes.NewReader(output))

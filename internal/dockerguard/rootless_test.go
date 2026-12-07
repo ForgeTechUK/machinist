@@ -148,3 +148,35 @@ func TestJanitorStopsEndedRunsDockerAndLeavesRunningOnes(t *testing.T) {
 		t.Fatalf("the running run's Docker folder was removed: %v", err)
 	}
 }
+
+func TestRootlessUpAndDownScriptsRunTheDaemon(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	socket := filepath.Join(shortDir(t), "docker.sock")
+	serveDocker(t, socket)
+	for name, body := range map[string]string{
+		"up":   "echo starting\necho \"DOCKER_HOST=unix://" + socket + "\"\n",
+		"down": "",
+	} {
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> " + log + "\n" + body
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootless := Rootless{Up: []string{filepath.Join(bin, "up")}, Down: []string{filepath.Join(bin, "down")}, MaxRuntime: time.Hour}
+
+	daemon, err := rootless.Start(t.Context(), t.TempDir(), "t_script")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if daemon.Socket != socket {
+		t.Fatalf("socket = %q, want %q from the script", daemon.Socket, socket)
+	}
+	daemon.Stop()
+	if got := calls(t, log); got != "up t_script 3600\ndown t_script\n" {
+		t.Fatalf("calls:\n%s", got)
+	}
+	if removed := rootless.Janitor(t.Context(), t.TempDir(), func(string) bool { return false }); removed != nil {
+		t.Fatalf("Janitor removed %v; with scripts the machine runs its own", removed)
+	}
+}

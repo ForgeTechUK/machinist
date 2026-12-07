@@ -661,6 +661,26 @@ docker_guard:
 - Each daemon has its own image store, so use a mirror to keep pulls fast,
   and allow disk for the images each running job pulls.
 
+A machine with its own tested scripts can run the daemon instead. The runner
+calls `up <run> <max-runtime-seconds>` before the first step, takes the
+`DOCKER_HOST=unix://...` it prints last, gives it to every step, agent steps
+included, and calls `down <run>` after the run reports. The machine then
+runs its own janitor, so the runner's does nothing:
+
+```yaml
+docker_guard:
+  enabled: true
+  mode: rootless
+  rootless:
+    up: [/usr/local/lib/machinist/docker-up.sh]
+    down: [/usr/local/lib/machinist/docker-down.sh]
+    max_runtime: 5h
+```
+
+Rootless containers run in cgroups beside the daemon's unit, so stopping
+the unit alone can leave them running if the daemon was killed. The `down`
+script must kill each container's cgroup too.
+
 #### The backlog on the Board
 
 A step can report the issues it has not started by leaving `backlog.json` in
