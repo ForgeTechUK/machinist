@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, LoaderCircle, Star } from "lucide-react";
 import { api, SignedOutError } from "./api.js";
-import { batchItems, batchLine, canOK, forgePR, queueSummary, took } from "./merge-queue.js";
+import { batchItems, batchLine, canOK, forgePR, historyStatus, queueSummary, took } from "./merge-queue.js";
 import { relativeTime } from "./display.jsx";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -111,11 +111,13 @@ export function MergeQueuePage({ role = "admin", onSignedOut }) {
       <section className="panel" aria-labelledby="mq-history">
         <h2 id="mq-history" className="chart-title">Latest batches</h2>
         {view.history.length === 0 ? <p className="page-note">None recorded yet.</p>
-          : <ul className="list">{view.history.map(b => <li key={b.n} className="runner-row mq-row">
-            <span className="runner-name"><strong>Batch {b.n}</strong> <PRLink n={b.pr} /></span>
-            <span className={b.outcome === "merged" ? "pill pill-success" : "pill pill-warning"}>{b.outcome}</span>
-            <span className="ticket-meta">{(b.prs || []).map((n, i) => <React.Fragment key={n}>{i > 0 && ", "}<PRLink n={n} /></React.Fragment>)}</span>
-            <span className="ticket-meta">Ended {relativeTime(b.ended)}{took(b) && `, took ${took(b)}`}</span>
+          : <ul className="list">{view.history.map(b => <li key={b.n}>
+            <p className="runner-row mq-row">
+              <span className="runner-name"><a href={forgePR(b.pr)} target="_blank" rel="noreferrer"><strong>Batch {b.n}, #{b.pr}</strong></a></span>
+              <span className={b.outcome === "merged" ? "pill pill-success" : "pill pill-warning"}>{b.outcome}</span>
+              <span className="ticket-meta">Ended {relativeTime(b.ended)}{took(b) && `, took ${took(b)}`}</span>
+            </p>
+            <ul className="list">{batchItems(b).map(pr => <PRRow key={pr.n} pr={pr} status={historyStatus(b)} canAct={false} />)}</ul>
           </li>)}</ul>}
       </section>
     </>}

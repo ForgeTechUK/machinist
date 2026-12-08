@@ -19,6 +19,11 @@ export function batchItems(inCI) {
   return (inCI.prs || []).map(n => ({ n, title: "" }));
 }
 
+// historyStatus is what a card in an ended batch says about itself.
+export function historyStatus(batch) {
+  return batch.outcome === "merged" ? "Merged" : `In batch ${batch.n}: ${batch.outcome}`;
+}
+
 // took is how long an ended batch ran, in minutes.
 export function took(batch) {
   const ms = Date.parse(batch.ended) - Date.parse(batch.started);
