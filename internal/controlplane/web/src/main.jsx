@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/instrument-sans/wdth.css";
-import { CalendarClock, ChartColumn, LoaderCircle, LogOut, Rows3, Server, Settings2 } from "lucide-react";
+import { CalendarClock, ChartColumn, GitMerge, LoaderCircle, LogOut, Rows3, Server, Settings2 } from "lucide-react";
 import { Brand } from "@/components/ui/brand";
 import { cn } from "@/lib/utils";
 import { redirectFor, routeFromHash, settingsHref } from "@/routes";
@@ -11,6 +11,7 @@ import { AutomationsPage } from "./automations-view.jsx";
 import { DashboardPage } from "./dashboard-page.jsx";
 import { JobPage } from "./job-page.jsx";
 import { JobsPage } from "./jobs-page.jsx";
+import { MergeQueuePage } from "./merge-queue-page.jsx";
 import { NewJobPage } from "./new-job-page.jsx";
 import { RunnersPage } from "./runners.jsx";
 import { defaultSettingsPage } from "./settings.js";
@@ -24,7 +25,7 @@ import "./styles.css";
 const pollMillis = 2000;
 const emptyStatus = { runners: [], queue: null };
 const defaultAuthStatus = { methods: [], token_signin_enabled: true };
-const navigation = [["dashboard", ChartColumn, "Dashboard"], ["jobs", Rows3, "Jobs"], ["automations", CalendarClock, "Automations"], ["runners", Server, "Runners"], ["settings", Settings2, "Settings"]];
+const navigation = [["dashboard", ChartColumn, "Dashboard"], ["jobs", Rows3, "Jobs"], ["automations", CalendarClock, "Automations"], ["runners", Server, "Runners"], ["merge-queue", GitMerge, "Merge queue"], ["settings", Settings2, "Settings"]];
 
 // followRedirect moves an old address, such as #/setup, to where it lives now,
 // in place, so Back does not return to it. It returns the hash to show.
@@ -241,6 +242,7 @@ function App() {
       {route.view === "job" && <JobPage key={route.jobID} jobID={route.jobID} role={role} onSignedOut={signedOut} />}
       {route.view === "dashboard" && <DashboardPage role={role} onSignedOut={signedOut} />}
       {route.view === "settings" && <SettingsPage page={route.page} setup={setup} me={session.me} role={role} onSignedOut={signedOut} onSetupChange={setSetup} />}
+      {route.view === "merge-queue" && <MergeQueuePage role={role} onSignedOut={signedOut} />}
       {route.view === "runners" && <RunnersPage runners={status.runners} queue={status.queue} loaded={loaded} error={error} role={role} onChange={() => loader.current.refresh()} onSignedOut={signedOut} />}
     </main>
   </div>;

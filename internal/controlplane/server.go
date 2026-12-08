@@ -602,6 +602,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/ledger", s.requireScope(tickets.ScopeRead, s.ledger))
 	mux.HandleFunc("GET /api/v1/usage", s.requireScope(tickets.ScopeRead, s.usage))
 	mux.HandleFunc("GET /api/v1/backlog", s.requireScope(tickets.ScopeRead, s.listBacklog))
+	mux.HandleFunc("GET /api/v1/merge-queue", s.requireScope(tickets.ScopeRead, s.mergeQueueStatus))
+	mux.HandleFunc("POST /api/v1/merge-queue/{n}/{kind}", s.requireToken(s.mergeQueueAction))
 	mux.HandleFunc("POST /api/v1/backlog/next", s.requireScope(tickets.ScopeRun, s.doNext))
 	mux.HandleFunc("GET /api/v1/stats", s.requireScope(tickets.ScopeRead, s.stats))
 	mux.HandleFunc("POST /machinist/run", s.requireScope(tickets.ScopeRun, s.runJob))
