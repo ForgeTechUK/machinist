@@ -3,12 +3,20 @@
 
 export const forgePR = n => `https://github.com/ForgeTechUK/Forge/pull/${n}`;
 
-// batchLine says what is in CI.
+// batchLine says what is in CI, after the batch's own link.
 export function batchLine(inCI, now = Date.now()) {
   if (!inCI) return "Nothing in CI.";
-  const prs = (inCI.prs || []).map(n => `#${n}`).join(", ");
   const minutes = Math.max(0, Math.round((now - Date.parse(inCI.started)) / 60000));
-  return `Batch ${inCI.n} is in CI with ${prs}, for ${minutes} min.`;
+  const count = (inCI.prs || []).length;
+  return `in CI for ${minutes} min, carrying ${count} pull request${count === 1 ? "" : "s"}.`;
+}
+
+// batchItems are the cards of the batch in CI: the feed's, or bare numbers
+// from an older feed.
+export function batchItems(inCI) {
+  if (!inCI) return [];
+  if (inCI.items?.length) return inCI.items;
+  return (inCI.prs || []).map(n => ({ n, title: "" }));
 }
 
 // took is how long an ended batch ran, in minutes.
