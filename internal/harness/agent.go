@@ -30,7 +30,14 @@ type Agent struct {
 	// Fallbacks are the harnesses, with their models, to run instead when
 	// every seat of this one is taken (see Seats). Its key is fallback.
 	Fallbacks []Choice
+	// Effort is how hard it thinks, from EffortEnv; empty is the default.
+	Effort string
 }
+
+// EffortEnv sets how hard the agent's model thinks: low, medium, high, xhigh
+// or max. claude passes it as --effort and pi as --thinking; agy takes it in
+// the model's name instead (gemini-4-neon-xhigh).
+const EffortEnv = "MACHINIST_EFFORT"
 
 // Choice is one harness and model an agent may run on.
 type Choice struct {
@@ -180,7 +187,7 @@ func (a Agent) Override(harnessName, model string) (Agent, error) {
 // Command builds the agent's argv and stdin for one turn.
 func (a Agent) Command(system, prompt string) ([]string, string) {
 	found, _ := Find(a.Harness)
-	args, stdin := found.Command(Request{System: system, Prompt: prompt, Model: a.Model})
+	args, stdin := found.Command(Request{System: system, Prompt: prompt, Model: a.Model, Effort: a.Effort})
 	if a.Program != "" {
 		args[0] = a.Program
 	}

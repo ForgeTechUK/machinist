@@ -338,3 +338,20 @@ func TestParseFallbacksReadsHarnessModelPairs(t *testing.T) {
 		t.Fatal("an unknown harness passed")
 	}
 }
+
+func TestEffortReachesClaudeAndPi(t *testing.T) {
+	for _, tc := range []struct{ harness, flag string }{{"claude", "--effort"}, {"pi", "--thinking"}} {
+		agent := Agent{Name: "fix", Harness: tc.harness, Model: "m", Effort: "xhigh", Fallbacks: []Choice{{Harness: "claude", Model: "opus"}}}
+		args, _ := agent.Command("system", "prompt")
+		if i := slices.Index(args, tc.flag); i < 0 || args[i+1] != "xhigh" {
+			t.Fatalf("%s args = %v", tc.harness, args)
+		}
+		if next, _ := agent.Override("claude", "opus"); next.Effort != "xhigh" {
+			t.Fatalf("a fallback lost the effort: %+v", next)
+		}
+	}
+	plain, _ := Agent{Name: "fix", Harness: "claude"}.Command("s", "p")
+	if slices.Contains(plain, "--effort") {
+		t.Fatalf("no effort asked, args = %v", plain)
+	}
+}

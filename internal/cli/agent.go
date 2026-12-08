@@ -101,6 +101,7 @@ func agentTurn(control, name string) (system, task string, agent harness.Agent, 
 	if err != nil {
 		return "", "", harness.Agent{}, fmt.Errorf("MACHINIST_HARNESS: %w", err)
 	}
+	agent.Effort = strings.TrimSpace(os.Getenv(harness.EffortEnv))
 	if value := strings.TrimSpace(os.Getenv(harness.FallbackEnv)); value != "" {
 		fallbacks, err := harness.ParseFallbacks(value)
 		if err != nil {

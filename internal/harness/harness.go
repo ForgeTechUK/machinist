@@ -54,6 +54,9 @@ type Request struct {
 	Prompt string
 	// Model is the model to ask for. Empty means the harness's default.
 	Model string
+	// Effort is how hard the model thinks (EffortEnv), for a harness that
+	// takes it: claude's --effort, pi's --thinking. Empty means its default.
+	Effort string
 }
 
 // Harness is one coding agent's command line.
