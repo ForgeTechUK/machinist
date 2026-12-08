@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, LoaderCircle, Star } from "lucide-react";
 import { api, SignedOutError } from "./api.js";
-import { batchLine, canOK, forgePR, queueSummary, took } from "./merge-queue.js";
+import { batchItems, batchLine, canOK, forgePR, queueSummary, took } from "./merge-queue.js";
 import { relativeTime } from "./display.jsx";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -90,7 +90,12 @@ export function MergeQueuePage({ role = "admin", onSignedOut }) {
     {view && <>
       <section className="panel" aria-labelledby="mq-ci">
         <h2 id="mq-ci" className="chart-title">In CI</h2>
-        <p>{batchLine(view.in_ci)} {view.in_ci && <PRLink n={view.in_ci.pr} />}</p>
+        {view.in_ci
+          ? <>
+            <p><a href={forgePR(view.in_ci.pr)} target="_blank" rel="noreferrer"><strong>Batch {view.in_ci.n}, #{view.in_ci.pr}</strong></a> {batchLine(view.in_ci)}</p>
+            <ul className="list">{batchItems(view.in_ci).map(pr => <PRRow key={pr.n} pr={pr} status="In this batch" canAct={false} />)}</ul>
+          </>
+          : <p className="page-note">{batchLine(null)}</p>}
         {view.halves?.length > 0 && <p className="ticket-meta">Halves of a red batch, run first: {view.halves.map(h => h.map(n => `#${n}`).join(", ")).join("; ")}</p>}
       </section>
       <section className="panel" aria-labelledby="mq-next">
@@ -109,7 +114,7 @@ export function MergeQueuePage({ role = "admin", onSignedOut }) {
           : <ul className="list">{view.history.map(b => <li key={b.n} className="runner-row mq-row">
             <span className="runner-name"><strong>Batch {b.n}</strong> <PRLink n={b.pr} /></span>
             <span className={b.outcome === "merged" ? "pill pill-success" : "pill pill-warning"}>{b.outcome}</span>
-            <span className="ticket-meta">{(b.prs || []).map(n => `#${n}`).join(", ")}</span>
+            <span className="ticket-meta">{(b.prs || []).map((n, i) => <React.Fragment key={n}>{i > 0 && ", "}<PRLink n={n} /></React.Fragment>)}</span>
             <span className="ticket-meta">Ended {relativeTime(b.ended)}{took(b) && `, took ${took(b)}`}</span>
           </li>)}</ul>}
       </section>
