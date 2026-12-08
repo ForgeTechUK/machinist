@@ -16,6 +16,10 @@ type Gate struct {
 	Message       string `json:"message"`
 	TimeoutMillis int64  `json:"timeout_millis,omitempty"`
 	Details       string `json:"details,omitempty"`
+	// ResumeOn lets the control plane resume the job without a person: a
+	// label on the job's pull request, or "merged" or "closed" when it
+	// merges or closes, names the later step the job resumes from.
+	ResumeOn map[string]string `json:"resume_on,omitempty"`
 }
 
 // Trigger starts a downstream preset as a linked child job when this step runs.

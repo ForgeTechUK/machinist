@@ -1159,3 +1159,34 @@ steps:
 		}
 	})
 }
+
+func TestGateResumeOnNamesLaterSteps(t *testing.T) {
+	files := map[string]string{
+		"presets/ship.yaml": `description: Waits for the merge queue.
+steps:
+  - name: checkout
+    run: checkout.sh
+  - name: batch
+    gate:
+      message: Waiting for the merge queue's batch
+      timeout: 48h
+      resume_on:
+        queue:failed: fix
+  - name: fix
+    run: fix.sh
+`,
+	}
+	loaded, err := Load(writeFiles(t, files))
+	if err != nil {
+		t.Fatalf("Load() err = %v", err)
+	}
+	gate := loaded.Presets["ship"].Steps[1].Gate
+	if gate == nil || gate.ResumeOn["queue:failed"] != "fix" {
+		t.Fatalf("gate = %+v", gate)
+	}
+
+	files["presets/ship.yaml"] = strings.Replace(files["presets/ship.yaml"], "queue:failed: fix", "queue:failed: checkout", 1)
+	if _, err := Load(writeFiles(t, files)); err == nil || !strings.Contains(err.Error(), "not a later step") {
+		t.Fatalf("resume_on to an earlier step: err = %v", err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -740,7 +741,7 @@ func TestExecutePassesGateStepAndReturnsWaitingResultUnchanged(t *testing.T) {
 	if len(gotRequest.Steps) != 4 || gotRequest.Steps[1].Trigger == nil || gotRequest.Steps[1].Trigger.Preset != "audit" || gotRequest.Steps[1].Trigger.Vars["env"] != "staging" {
 		t.Fatalf("sandbox received trigger step = %+v", gotRequest.Steps)
 	}
-	if gotRequest.Steps[2].Gate == nil || *gotRequest.Steps[2].Gate != *wantGate {
+	if gotRequest.Steps[2].Gate == nil || !reflect.DeepEqual(*gotRequest.Steps[2].Gate, *wantGate) {
 		t.Fatalf("sandbox received steps = %+v, want gate %+v", gotRequest.Steps, wantGate)
 	}
 	if result.State != runner.StateWaiting || result.GateStep != "approve-prod" || result.GateDetails != "all smoke tests passed" {

@@ -176,6 +176,9 @@ func (e *Engine) checkPR(ctx context.Context, listed tickets.Ticket) error {
 		// what was asked about it is out of date.
 		return nil
 	}
+	if state == tickets.PROpen && ticket.State == tickets.StateWaiting {
+		return e.resumeOnLabel(ctx, ticket, pr.Number, pr.Labels)
+	}
 	if state != tickets.PROpen {
 		fmt.Fprintf(e.Log, "machinist: job %s: pull request #%d %s\n", ticket.ID, pr.Number, state)
 		if state == tickets.PRMerged && ticket.State != tickets.StateCancelled && len(update.Triggers) > 0 {
@@ -424,4 +427,39 @@ func stewardPrompt(repo string, number, attempt, maxRetries int, baseBranch stri
 		fmt.Fprintf(&b, "Fetch `origin`, merge `%s`, fix the issue, run the repository's checks locally, and commit your fixes on this branch.", baseRef)
 	}
 	return b.String()
+}
+
+// resumeOnLabel resumes a job paused at a gate whose resume_on names one of
+// its pull request's labels (queue:failed, say), from the step it names. A
+// gate without resume_on, or a pull request with none of its labels, waits.
+func (e *Engine) resumeOnLabel(ctx context.Context, ticket tickets.Ticket, number int, labels []string) error {
+	if ticket.Gate == nil || ticket.Gate.Step == "" {
+		return nil
+	}
+	preset, ok := e.currentFactory().Preset(ticket.Agent)
+	if !ok {
+		return nil
+	}
+	var resumeOn map[string]string
+	for _, step := range preset.Steps {
+		if step.Name == ticket.Gate.Step && step.Gate != nil {
+			resumeOn = step.Gate.ResumeOn
+			break
+		}
+	}
+	for _, label := range labels {
+		next, ok := resumeOn[label]
+		if !ok {
+			continue
+		}
+		reason := fmt.Sprintf("pull request #%d was labelled %s", number, label)
+		resumed, err := e.Store.ApproveGate(ctx, ticket.ID, "machinist", reason, next)
+		if err != nil {
+			return fmt.Errorf("job %s: resume from %s: %w", ticket.ID, next, err)
+		}
+		e.UnpinBefore(resumed.ID, resumed.UpdatedAt)
+		fmt.Fprintf(e.Log, "machinist: job %s: %s; resuming from step %s\n", ticket.ID, reason, next)
+		return nil
+	}
+	return nil
 }

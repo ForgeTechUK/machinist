@@ -588,7 +588,8 @@ func gatesEqual(a, b *runner.Gate) bool {
 	if (a == nil) != (b == nil) {
 		return false
 	}
-	return a == nil || *a == *b
+	return a == nil || (a.Message == b.Message && a.TimeoutMillis == b.TimeoutMillis &&
+		a.Details == b.Details && maps.Equal(a.ResumeOn, b.ResumeOn))
 }
 
 func triggersEqual(a, b *runner.Trigger) bool {

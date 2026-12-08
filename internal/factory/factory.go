@@ -554,16 +554,20 @@ type rawGate struct {
 	hasTimeout    bool
 	details       string
 	hasDetails    bool
+	resumeOn      map[string]string
+	hasResumeOn   bool
 }
 
 type rawGateYAML struct {
-	set        bool
-	message    string
-	hasMessage bool
-	timeout    string
-	hasTimeout bool
-	details    string
-	hasDetails bool
+	set         bool
+	message     string
+	hasMessage  bool
+	timeout     string
+	hasTimeout  bool
+	details     string
+	hasDetails  bool
+	resumeOn    map[string]string
+	hasResumeOn bool
 }
 
 func (g *rawGateYAML) UnmarshalYAML(value *yaml.Node) error {
@@ -615,6 +619,25 @@ func (g *rawGateYAML) UnmarshalYAML(value *yaml.Node) error {
 					g.details = valNode.Value
 				}
 				g.hasDetails = true
+			case "resume_on":
+				if g.hasResumeOn {
+					return fmt.Errorf("line %d: duplicate gate key %q", keyNode.Line, keyNode.Value)
+				}
+				if valNode.Kind != yaml.MappingNode {
+					return fmt.Errorf("line %d: gate resume_on must map a pull request label, merged or closed to a step", valNode.Line)
+				}
+				g.resumeOn = map[string]string{}
+				for j := 0; j < len(valNode.Content); j += 2 {
+					k, v := valNode.Content[j], valNode.Content[j+1]
+					if k.Kind != yaml.ScalarNode || v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+						return fmt.Errorf("line %d: gate resume_on entries must be label: step strings", k.Line)
+					}
+					if _, dup := g.resumeOn[k.Value]; dup {
+						return fmt.Errorf("line %d: duplicate gate resume_on key %q", k.Line, k.Value)
+					}
+					g.resumeOn[k.Value] = v.Value
+				}
+				g.hasResumeOn = true
 			default:
 				return fmt.Errorf("unknown key gate.%s on line %d", keyNode.Value, keyNode.Line)
 			}
@@ -964,6 +987,8 @@ func parsePreset(name, body string, agents map[string]harness.Agent) (rawPreset,
 				hasTimeout:    step.Gate.hasTimeout,
 				details:       step.Gate.details,
 				hasDetails:    step.Gate.hasDetails,
+				resumeOn:      step.Gate.resumeOn,
+				hasResumeOn:   step.Gate.hasResumeOn,
 			}
 		} else if step.Trigger.set {
 			if step.Agent != "" || step.Run != "" {
@@ -1138,6 +1163,10 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 							mergedGate.details = override.gate.details
 							mergedGate.hasDetails = true
 						}
+						if override.gate.hasResumeOn {
+							mergedGate.resumeOn = override.gate.resumeOn
+							mergedGate.hasResumeOn = true
+						}
 						existing.gate = &mergedGate
 					} else {
 						copiedGate := *override.gate
@@ -1301,12 +1330,34 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 				if checkoutIdx >= 0 && i <= checkoutIdx {
 					return nil, fmt.Errorf("%s: step %s: gate must appear after checkout", name, step.name)
 				}
+				var resumeOn map[string]string
+				for key, target := range step.gate.resumeOn {
+					key, target = strings.TrimSpace(key), strings.TrimSpace(target)
+					if key == "" {
+						return nil, fmt.Errorf("%s: step %s: gate resume_on has an empty key", name, step.name)
+					}
+					found := -1
+					for j := i + 1; j < len(done.steps); j++ {
+						if done.steps[j].name == target {
+							found = j
+							break
+						}
+					}
+					if found < 0 {
+						return nil, fmt.Errorf("%s: step %s: gate resume_on %q names step %q, which is not a later step", name, step.name, key, target)
+					}
+					if resumeOn == nil {
+						resumeOn = map[string]string{}
+					}
+					resumeOn[key] = target
+				}
 				steps[i] = runner.Step{
 					Name: step.name,
 					Gate: &runner.Gate{
 						Message:       msg,
 						TimeoutMillis: step.gate.timeoutMillis,
 						Details:       step.gate.details,
+						ResumeOn:      resumeOn,
 					},
 				}
 				continue

@@ -12,8 +12,8 @@ import (
 // request has not yet merged or closed. Once it merges or closes, the job
 // leaves this list.
 func (s *Store) TicketsWithOpenPRs(ctx context.Context) ([]Ticket, error) {
-	rows, err := s.q().QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state IN (?,?,?) AND COALESCE(pr_number,0)>0 AND COALESCE(pr_state,'') IN ('',?) ORDER BY created_at`,
-		StatePRReady, StateFailed, StateCancelled, PROpen)
+	rows, err := s.q().QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state IN (?,?,?,?) AND COALESCE(pr_number,0)>0 AND COALESCE(pr_state,'') IN ('',?) ORDER BY created_at`,
+		StatePRReady, StateFailed, StateCancelled, StateWaiting, PROpen)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +30,7 @@ func (s *Store) TicketsWithOpenPRs(ctx context.Context) ([]Ticket, error) {
 }
 
 func tracksOpenPR(state string) bool {
-	return state == StatePRReady || state == StateFailed || state == StateCancelled
+	return state == StatePRReady || state == StateFailed || state == StateCancelled || state == StateWaiting
 }
 
 func openPRState(prState string) bool {
@@ -107,6 +107,12 @@ func (s *Store) SetPRState(ctx context.Context, listed Ticket, update PRUpdate) 
 				nextState = StateDone
 			case ticket.State == StateFailed && update.State == PRMerged:
 				nextState = StateDone
+			case ticket.State == StateWaiting && update.State == PRMerged:
+				// Paused at a gate (waiting on the merge queue, say) and the
+				// work landed: nothing is left to resume.
+				nextState = StateDone
+			case ticket.State == StateWaiting:
+				nextState = StateCancelled
 			}
 			var merged any
 			if update.State == PRMerged {
@@ -118,6 +124,16 @@ func (s *Store) SetPRState(ctx context.Context, listed Ticket, update PRUpdate) 
 			}
 			if err = setReviews(ctx, tx, ticketID, update.Reviews); err != nil {
 				return err
+			}
+			if ticket.State == StateWaiting {
+				if _, err = tx.ExecContext(ctx, `UPDATE tickets SET gate_step='',gate_message='',gate_details='',gate_waiting_since=NULL,gate_timeout_at=NULL,
+					gate_decided_by=?,gate_decided_at=?,gate_decision=?,gate_reason=? WHERE id=?`,
+					"machinist", stamp(s.now()), GateDecisionApproved, "the pull request "+update.State, ticketID); err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, `DELETE FROM tracker_reports WHERE ticket_id=? AND kind=?`, ticketID, ReportGate); err != nil {
+					return err
+				}
 			}
 			if nextState == StateDone {
 				if err = deleteTicketCheckpoints(ctx, tx, ticketID, ""); err != nil {

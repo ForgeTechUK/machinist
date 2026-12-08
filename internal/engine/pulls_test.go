@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/owainlewis/machinist/internal/factory"
 	"github.com/owainlewis/machinist/internal/ghclient"
 	"github.com/owainlewis/machinist/internal/protocol"
+	"github.com/owainlewis/machinist/internal/runner"
 	"github.com/owainlewis/machinist/internal/ship"
 	"github.com/owainlewis/machinist/internal/tickets"
 )
@@ -775,4 +777,74 @@ func TestRerunAfterEndedPRHandlesNewPRAndMultipleReruns(t *testing.T) {
 			t.Fatalf("after merging reopened PR: %+v", got)
 		}
 	})
+}
+
+// pausedAtBatch is a job paused at a gate that resumes on its pull request's
+// queue:failed label, with pull request #42 open.
+func pausedAtBatch(t *testing.T) (*Engine, *githubPRs, tickets.Ticket) {
+	t.Helper()
+	e := newEngine(t)
+	e.Factory = &factory.Factory{Presets: map[string]factory.Preset{"default": {Name: "default", Steps: []runner.Step{
+		{Name: "checkout", Run: "checkout.sh"},
+		{Name: "ci", Run: "ci.sh"},
+		{Name: "batch", Gate: &runner.Gate{Message: "Waiting for the batch", ResumeOn: map[string]string{"queue:failed": "fix"}}},
+		{Name: "fix", Run: "fix.sh"},
+	}}}}
+	github := &githubPRs{pr: PR{Number: 42, Labels: []string{"queue:done"}}}
+	e.FindPR = github.find
+	ticket := newTicket(t, e, "api")
+	request := assignRun(t, e)
+	if err := e.Complete(t.Context(), request.RunID, protocol.Completion{
+		State:      tickets.RunWaiting,
+		Checkpoint: &protocol.Checkpoint{FailedStep: "batch", HeadSHA: "abc123", BaseRef: "origin/main"},
+		Stages:     []protocol.StageResult{{Name: "checkout", Kind: "step", State: tickets.RunSucceeded}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.Store.Apply(t.Context(), ticket.ID, tickets.StateWaiting, tickets.Transition{
+		State: tickets.StateWaiting, Gate: &tickets.Gate{Step: "batch", Message: "Waiting for the batch"}, PRNumber: 42,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWaiting || got.PRNumber != 42 {
+		t.Fatalf("paused: %+v", got)
+	}
+	return e, github, ticket
+}
+
+func TestAGateResumesFromTheStepItsPRLabelNames(t *testing.T) {
+	e, github, ticket := pausedAtBatch(t)
+	checkPRs(t, e)
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWaiting {
+		t.Fatalf("queue:done alone should keep it waiting: %+v", got)
+	}
+	github.pr = PR{Number: 42, Labels: []string{"product:core", "queue:failed"}}
+	checkPRs(t, e)
+	got := ticketOf(t, e, ticket.ID)
+	if got.State != tickets.StateWorking {
+		t.Fatalf("resumed: %+v", got)
+	}
+	request := assignRun(t, e)
+	if request.ResumeFromStep != "fix" || request.Checkpoint == nil || request.Checkpoint.HeadSHA != "abc123" {
+		t.Fatalf("run: %+v", request)
+	}
+}
+
+func TestAGateWhosePRMergesEndsDone(t *testing.T) {
+	e, github, ticket := pausedAtBatch(t)
+	github.pr = PR{Number: 42, Merged: true, ChangedAt: time.Now().UTC()}
+	checkPRs(t, e)
+	got := ticketOf(t, e, ticket.ID)
+	if got.State != tickets.StateDone || got.PRState != tickets.PRMerged || (got.Gate != nil && got.Gate.Step != "") {
+		t.Fatalf("merged while waiting: %+v", got)
+	}
+}
+
+func TestAGateWhosePRClosesIsCancelled(t *testing.T) {
+	e, github, ticket := pausedAtBatch(t)
+	github.pr = PR{Number: 42, Closed: true}
+	checkPRs(t, e)
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateCancelled {
+		t.Fatalf("closed while waiting: %+v", got)
+	}
 }
