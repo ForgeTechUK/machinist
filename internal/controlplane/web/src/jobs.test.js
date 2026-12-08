@@ -367,3 +367,12 @@ test("the cap meter reads dispatch's count of jobs in flight", () => {
   assert.deepEqual(capMeter([{ in_flight: { live: 2, cap: 5, merge_queue: 3, waiting_on_a_person: 1 } }]),
     { live: 2, cap: 5, mergeQueue: 3, waiting: 1 });
 });
+
+test("a job waiting at a gate with a pull request in the merge queue sits in that column", () => {
+  const board = boardOf([
+    { id: "a", state: "waiting", pr_number: 7, pr_labels: ["queue:done"], updated_at: new Date().toISOString() },
+    { id: "b", state: "waiting", updated_at: new Date().toISOString() },
+  ]);
+  assert.deepEqual(board.merge_queue.map(job => job.ticket.id), ["a"]);
+  assert.deepEqual(board.needs_you.map(job => job.ticket.id), ["b"]);
+});

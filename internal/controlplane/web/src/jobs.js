@@ -150,7 +150,9 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
     const bucket = state === "waiting_for_ci"
       ? "running"
       : state === "waiting"
-        ? "needs_you"
+        // A gate with a pull request (waiting on the merge queue's batch,
+        // say) goes where its labels put it; one without needs a person.
+        ? (ticket.pr_number ? prColumn(ticket) : "needs_you")
         : state === "needs_you"
         ? prColumn(ticket)
         : state === "queued" || state === "running"
