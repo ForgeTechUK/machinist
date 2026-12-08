@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -148,9 +149,13 @@ func TestSetPRStateReturnsTheJobAsItNowStands(t *testing.T) {
 		t.Fatalf("listed = %+v, err = %v", listed, err)
 	}
 	// GitHub now reports #8 on the branch.
-	current, same, err := store.SetPRState(ctx, listed[0], PRUpdate{Number: 8, State: PROpen, At: now.Add(time.Minute)})
+	current, same, err := store.SetPRState(ctx, listed[0], PRUpdate{Number: 8, State: PROpen, At: now.Add(time.Minute), Labels: []string{"queue:failed", "product:core"}})
 	if err != nil || !same || current.PRNumber != 8 || current.PRStateAt == nil || !current.PRStateAt.Equal(now.Add(time.Minute)) {
 		t.Fatalf("current = %+v, same = %v, err = %v", current, same, err)
+	}
+	// The board reads the labels to say where the pull request stands.
+	if !slices.Equal(current.PRLabels, []string{"queue:failed", "product:core"}) {
+		t.Fatalf("labels = %v", current.PRLabels)
 	}
 	if _, _, err := store.SetShipping(ctx, current, Shipped{Shipping: `{"updates":1}`}); err != nil {
 		t.Fatal(err)

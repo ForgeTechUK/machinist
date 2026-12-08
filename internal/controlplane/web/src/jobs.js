@@ -104,9 +104,41 @@ export const boardColumns = [
   { key: "human", label: "Needs a human" },
   { key: "queued", label: "Queued" },
   { key: "running", label: "Running" },
-  { key: "needs_you", label: "Review" },
+  { key: "needs_you", label: "Needs you" },
+  { key: "sent_back", label: "Sent back" },
+  { key: "merge_queue", label: "In merge queue" },
   { key: "done", label: "Done" },
 ];
+
+// prColumn says where a finished job's pull request stands, from the labels a
+// merge queue puts on it: held for a person (needs-<name>), sent back red
+// (queue:failed or queue:conflict), or in the queue (any other queue: label).
+// A pull request with none of them needs someone to look at it.
+export function prColumn(ticket) {
+  const labels = Array.isArray(ticket?.pr_labels) ? ticket.pr_labels : [];
+  if (labels.some(name => /^needs-/.test(name))) return "needs_you";
+  if (labels.some(name => name === "queue:failed" || name === "queue:conflict")) return "sent_back";
+  if (labels.some(name => name.startsWith("queue:"))) return "merge_queue";
+  return "needs_you";
+}
+
+// queueLabel is the pull request's merge-queue label, for its card.
+export function queueLabel(ticket) {
+  const labels = Array.isArray(ticket?.pr_labels) ? ticket.pr_labels : [];
+  return labels.find(name => name.startsWith("queue:") || /^needs-/.test(name)) || "";
+}
+
+// capMeter reads dispatch's count of jobs in flight: how many are live
+// against the cap, and how many wait on the merge queue or a person.
+export function capMeter(backlogs = []) {
+  for (const one of Array.isArray(backlogs) ? backlogs : []) {
+    const f = one?.in_flight;
+    if (f && Number.isFinite(f.live) && Number.isFinite(f.cap)) {
+      return { live: f.live, cap: f.cap, mergeQueue: f.merge_queue || 0, waiting: f.waiting_on_a_person || 0 };
+    }
+  }
+  return null;
+}
 
 // Done hides what ended more than doneHideAfter ago, unless asked to show it.
 export const doneHideAfter = 48 * 60 * 60 * 1000;
@@ -117,8 +149,10 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
     const state = jobState(ticket, running.has(ticket.id));
     const bucket = state === "waiting_for_ci"
       ? "running"
-      : state === "waiting" || state === "needs_you"
+      : state === "waiting"
         ? "needs_you"
+        : state === "needs_you"
+        ? prColumn(ticket)
         : state === "queued" || state === "running"
           ? state
           : "done";
@@ -128,6 +162,8 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   columns.queued.sort((a, b) => at(a, "created_at") - at(b, "created_at"));
   columns.running.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.needs_you.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
+  columns.sent_back.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
+  columns.merge_queue.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.done.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   const doneTotal = columns.done.length;
   if (doneLimit > 0 && columns.done.length > doneLimit) {

@@ -366,6 +366,12 @@ var postgresMigrations = []postgresMigration{
 			`ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS agent TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 13,
+		statements: []string{
+			`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS pr_labels TEXT NOT NULL DEFAULT ''`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {

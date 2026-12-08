@@ -375,6 +375,8 @@ type PRRef struct {
 	CreatedAt time.Time
 	// MergeSHA is the commit SHA landed on the base branch when State is StateMerged.
 	MergeSHA string
+	// Labels are the pull request's labels.
+	Labels []string
 }
 
 // FindPR returns the open PR for a branch, or otherwise the newest. PRs from
@@ -410,6 +412,9 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 			continue
 		}
 		reference := &PRRef{Number: candidate.Number, State: candidate.State}
+		for _, label := range candidate.Labels {
+			reference.Labels = append(reference.Labels, label.Name)
+		}
 		if candidate.MergedAt != nil {
 			reference.MergedAt = *candidate.MergedAt
 		}

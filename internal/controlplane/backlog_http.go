@@ -62,6 +62,16 @@ type backlog struct {
 	// Human holds tickets a person must act on first (held, not labelled
 	// ready-for-agent, claimed), apart from those that clear by themselves.
 	Human []backlogItem `json:"human,omitempty"`
+	// InFlight is dispatch's count of the jobs in flight: live against its
+	// cap, and those waiting on the merge queue or on a person.
+	InFlight *inFlight `json:"in_flight,omitempty"`
+}
+
+type inFlight struct {
+	Live             int `json:"live"`
+	Cap              int `json:"cap"`
+	MergeQueue       int `json:"merge_queue"`
+	WaitingOnAPerson int `json:"waiting_on_a_person"`
 }
 
 // backlogs keeps the latest backlog per repository, in memory and in a file

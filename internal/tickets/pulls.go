@@ -3,6 +3,7 @@ package tickets
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -40,6 +41,8 @@ func openPRState(prState string) bool {
 type PRUpdate struct {
 	Number int
 	State  string
+	// Labels are the pull request's labels, recorded while it is open.
+	Labels []string
 	// At is when the pull request merged or closed, or now while it is open.
 	At time.Time
 	// OpenedAt is when the pull request was opened. Zero means GitHub did not say.
@@ -87,6 +90,11 @@ func (s *Store) SetPRState(ctx context.Context, listed Ticket, update PRUpdate) 
 			}
 		}
 		if update.State == PROpen {
+			if labels := strings.Join(update.Labels, ","); labels != strings.Join(ticket.PRLabels, ",") {
+				if _, err = tx.ExecContext(ctx, `UPDATE tickets SET pr_labels=? WHERE id=?`, labels, ticketID); err != nil {
+					return err
+				}
+			}
 			if update.Number != ticket.PRNumber || ticket.PRState != PROpen {
 				if _, err = tx.ExecContext(ctx, `UPDATE tickets SET pr_number=?,pr_state=?,pr_state_at=?,updated_at=? WHERE id=?`, update.Number, PROpen, stamp(update.At), stamp(s.now()), ticketID); err != nil {
 					return err

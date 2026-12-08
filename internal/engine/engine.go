@@ -47,6 +47,8 @@ type PR struct {
 	ChangedAt time.Time
 	// OpenedAt is when it was opened, if GitHub said.
 	OpenedAt time.Time
+	// Labels are its labels.
+	Labels []string
 }
 
 // BotEmail is the commit author email of every agent run.

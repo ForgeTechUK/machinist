@@ -533,7 +533,7 @@ func TestPostgresMigrationV10AddsPendingTriggersTable(t *testing.T) {
 }
 
 func TestPostgresMigrationV11AddsBaseBranchColumns(t *testing.T) {
-	last := postgresMigrations[len(postgresMigrations)-2]
+	last := postgresMigrationAt(t, 11)
 	if last.version != 11 {
 		t.Fatalf("postgres migration = v%d, want v11", last.version)
 	}
@@ -812,8 +812,28 @@ func TestConcurrentIssueContentionInRerunAndReply(t *testing.T) {
 }
 
 func TestPostgresMigrationV12RecordsTheRunningAgent(t *testing.T) {
-	last := postgresMigrations[len(postgresMigrations)-1]
+	last := postgresMigrationAt(t, 12)
 	if last.version != 12 || !strings.Contains(strings.Join(last.statements, "\n"), `ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS agent`) {
 		t.Fatalf("latest postgres migration = %+v", last)
 	}
+}
+
+func TestPostgresMigrationV13RecordsThePullRequestsLabels(t *testing.T) {
+	last := postgresMigrations[len(postgresMigrations)-1]
+	if last.version != 13 || !strings.Contains(strings.Join(last.statements, "\n"), `ALTER TABLE tickets ADD COLUMN IF NOT EXISTS pr_labels`) {
+		t.Fatalf("latest postgres migration = %+v", last)
+	}
+}
+
+// postgresMigrationAt finds a migration by its version, so adding one doesn't
+// break the tests of the others.
+func postgresMigrationAt(t *testing.T, version int) postgresMigration {
+	t.Helper()
+	for _, m := range postgresMigrations {
+		if m.version == version {
+			return m
+		}
+	}
+	t.Fatalf("no postgres migration v%d", version)
+	return postgresMigration{}
 }

@@ -8,7 +8,7 @@ import { HarnessMark } from "./harness-mark.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
-  backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
+  backlogLink, backlogOf, capMeter, lastDispatch, queueLabel, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
   mergeGateRisk, newestFirst, orderSources, paginationOf, quickCounts, quickFilters, runningJobs,
   showsBacklog, sourceLabel, sourcesOf, ticketsPath,
 } from "./jobs.js";
@@ -103,7 +103,7 @@ function JobCard({ ticket, state, showState, progress, now }) {
   const isGate = state === "waiting";
   const pipelineName = ticket.pipeline || ticket.preset || ticket.agent;
   const hasPipeline = Boolean(pipelineName);
-  const hasFooter = showState || isGate || hasPipeline || Boolean(ticket.pr_number) || Boolean(mergeGateRisk(ticket));
+  const hasFooter = showState || isGate || hasPipeline || Boolean(ticket.pr_number) || Boolean(mergeGateRisk(ticket)) || Boolean(queueLabel(ticket));
   return <li className="board-card" data-state={state}>
     <div className="board-card-top">
       <span className="board-card-repo"><Source source={ticket.source} compact /><span>{ticket.repo}</span></span>
@@ -116,9 +116,17 @@ function JobCard({ ticket, state, showState, progress, now }) {
       {isGate && <GateBadge ticket={ticket} />}
       {hasPipeline && <span className="preset-badge" title={`Pipeline: ${pipelineName}`}>{pipelineName}</span>}
       <PRChip ticket={ticket} />
+      {queueLabel(ticket) && <span className="preset-badge queue-badge" title="Merge queue label">{queueLabel(ticket)}</span>}
       <RiskBadge ticket={ticket} />
     </div>}
   </li>;
+}
+
+// isStale says a claimed ticket may have been left behind: dispatch's reason
+// starts "stale claim?" when it has no pull request, or one idle for 48 hours.
+// The rest are being built elsewhere, by a Claude thread.
+function isStale(item) {
+  return typeof item?.reason === "string" && item.reason.startsWith("stale claim?");
 }
 
 // IssueCard is a GitHub issue the factory has not started: queued, with a
@@ -151,7 +159,7 @@ function IssueCard({ item, blocked, human, canRun, onDoNext, pending }) {
 // running can be read at a glance. Blocked and the foot of Queued are GitHub
 // issues not started yet. Done is capped to the 20 most recent jobs, and
 // hides what ended more than 48 hours ago unless asked to show it.
-function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, canRun, onDoNext, pendingNext, showHidden, onShowHidden }) {
+function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, backlogs, canRun, onDoNext, pendingNext, showHidden, onShowHidden }) {
   const ticking = useNow(running.size > 0);
   const now = Math.max(ticking, Date.now());
   const board = boardOf(tickets, running, { doneLimit: boardDoneLimit, now, showHidden });
@@ -159,7 +167,13 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
   const cappedDone = totalDone > board.done.length + (showHidden ? 0 : board.doneHidden);
   const issues = backlog || { queued: [], blocked: [], human: [] };
   const issueKey = item => `${item.repo}#${item.number}`;
-  return <div className="board">
+  const meter = capMeter(backlogs);
+  return <div className="board-wrap">
+    {meter && <p className="cap-meter" role="status">
+      <strong>{meter.live} live / {meter.cap}</strong>
+      {` · ${meter.mergeQueue} in the merge queue · ${meter.waiting} waiting on a person`}
+    </p>}
+    <div className="board">
     {boardColumns.map(column => {
       const cards = board[column.key] || [];
       const issueCards = column.key === "blocked" ? issues.blocked : column.key === "human" ? issues.human || [] : column.key === "queued" ? issues.queued : [];
@@ -170,10 +184,10 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
           ? <ul className="board-cards">
             {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}
             {(column.key === "human" ? issueCards.filter(item => !item.claimed) : issueCards).map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked" || column.key === "human"} human={column.key === "human"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
-            {column.key === "human" && issueCards.some(item => item.claimed) && <>
-              <li className="board-subhead" aria-hidden="true">Claimed</li>
-              {issueCards.filter(item => item.claimed).map(item => <IssueCard key={issueKey(item)} item={item} blocked human canRun={canRun} onDoNext={onDoNext} pending={false} />)}
-            </>}
+            {column.key === "human" && [["Stale claim?", item => item.claimed && isStale(item)], ["Elsewhere", item => item.claimed && !isStale(item)]].map(([label, match]) => issueCards.some(match) && <React.Fragment key={label}>
+              <li className="board-subhead" aria-hidden="true">{label}</li>
+              {issueCards.filter(match).map(item => <IssueCard key={issueKey(item)} item={item} blocked human canRun={canRun} onDoNext={onDoNext} pending={false} />)}
+            </React.Fragment>)}
           </ul>
           : <p className="board-empty">None</p>}
         {column.key === "done" && (cappedDone || board.doneHidden > 0) && <div className="board-column-foot">
@@ -184,6 +198,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
         </div>}
       </section>;
     })}
+    </div>
   </div>;
 }
 
@@ -208,6 +223,8 @@ function JobFilters({ counts, sources, source, quick, onSource, onQuick, childre
 
 const boardSkeletonCards = [
   [["96px", "80%"]],
+  [["94px", "70%"]],
+  [["86px", "78%"]],
   [["90px", "76%"]],
   [["92px", "86%"], ["108px", "72%"]],
   [["84px", "82%"], ["96px", "68%"]],
@@ -565,7 +582,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     {isLoaded && <div className="page-updating" data-refreshing={showRefreshing || undefined}>
       {hasAnyJobs && shownCount === 0 && <p className="empty">No jobs match these filters. <button type="button" className="link-button" onClick={() => { changeSource(""); changeQuick(""); }}>Show all jobs</button></p>}
       {shownCount > 0 && (view === "board"
-        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} backlog={backlog} canRun={canRun} onDoNext={doNext} pendingNext={pendingNext} showHidden={showHidden} onShowHidden={toggleHidden} />
+        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} backlog={backlog} backlogs={backlogs !== undefined ? backlogs : fetchedBacklogs} canRun={canRun} onDoNext={doNext} pendingNext={pendingNext} showHidden={showHidden} onShowHidden={toggleHidden} />
         : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} />)}
     </div>}
   </div>;

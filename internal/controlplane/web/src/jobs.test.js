@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -348,4 +348,22 @@ test("creditOf lists each harness out of credit, soonest back first, and the red
   ]);
   assert.equal(credit.reduced, 2);
   assert.deepEqual(creditOf(null, now), { out: [], reduced: 0 });
+});
+
+test("a finished job's card goes where its pull request stands in the merge queue", () => {
+  const pr = labels => ({ id: labels.join(), state: "pr_ready", pr_number: 7, pr_labels: labels, updated_at: "2026-12-08T10:00:00Z" });
+  assert.equal(prColumn(pr(["queue:done", "product:core"])), "merge_queue");
+  assert.equal(prColumn(pr(["queue:hold"])), "merge_queue");
+  assert.equal(prColumn(pr(["queue:failed"])), "sent_back");
+  assert.equal(prColumn(pr(["queue:done", "needs-martyn"])), "needs_you", "held for a person beats in the queue");
+  assert.equal(prColumn(pr([])), "needs_you");
+  assert.equal(queueLabel(pr(["product:core", "queue:failed"])), "queue:failed");
+  const board = boardOf([pr(["queue:done"]), pr(["queue:failed"]), pr(["needs-martyn"])]);
+  assert.deepEqual([board.merge_queue.length, board.sent_back.length, board.needs_you.length], [1, 1, 1]);
+});
+
+test("the cap meter reads dispatch's count of jobs in flight", () => {
+  assert.equal(capMeter([{ repo: "a/b" }]), null);
+  assert.deepEqual(capMeter([{ in_flight: { live: 2, cap: 5, merge_queue: 3, waiting_on_a_person: 1 } }]),
+    { live: 2, cap: 5, mergeQueue: 3, waiting: 1 });
 });
