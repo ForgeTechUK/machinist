@@ -22,7 +22,7 @@ func newAgentCommand(options *commandOptions) *cobra.Command {
 		Short: "Run one of the factory's agents inside a step",
 		Long: "Run the agent in $MACHINIST_DIR/agents/<name>.md on the job's prompt. Its system prompt is where it is working, " +
 			"then prompts/rules.md if there is one, then the agent file's prompt. MACHINIST_HARNESS and MACHINIST_MODEL, when set, " +
-			"override the harness and model from the agent file; MACHINIST_EXCLUDE_HARNESS drops harnesses from its choices. " +
+			"override the harness and model from the agent file; MACHINIST_EXCLUDE_HARNESS drops harnesses from its choices, and MACHINIST_FALLBACK (harness:model,...) replaces its fallbacks. " +
 			"Each agent that starts is appended to $MACHINIST_DIR/agents.jsonl. Progress prints as readable lines, " +
 			"and the tokens and cost the agent reports are recorded. It exits with the agent's exit code.",
 		Args: cobra.ExactArgs(1),
@@ -101,10 +101,20 @@ func agentTurn(control, name string) (system, task string, agent harness.Agent, 
 	if err != nil {
 		return "", "", harness.Agent{}, fmt.Errorf("MACHINIST_HARNESS: %w", err)
 	}
-	// A step that names an excluded harness may not run it either.
-	if again, err := agent.Exclude(excluded); err != nil || again.Harness != agent.Harness {
+	if value := strings.TrimSpace(os.Getenv(harness.FallbackEnv)); value != "" {
+		fallbacks, err := harness.ParseFallbacks(value)
+		if err != nil {
+			return "", "", harness.Agent{}, fmt.Errorf("%s: %w", harness.FallbackEnv, err)
+		}
+		agent.Fallbacks = fallbacks
+	}
+	// A step that names an excluded harness may not run it either, and its
+	// fallbacks drop the excluded ones.
+	again, err := agent.Exclude(excluded)
+	if err != nil || again.Harness != agent.Harness {
 		return "", "", harness.Agent{}, fmt.Errorf("%s: MACHINIST_HARNESS %s is excluded", harness.ExcludeEnv, agent.Harness)
 	}
+	agent = again
 	header := fmt.Sprintf("You are working in a clone of %s on branch %s.",
 		os.Getenv("MACHINIST_REPO"), os.Getenv("MACHINIST_BRANCH"))
 	if baseBranch := os.Getenv("MACHINIST_BASE_BRANCH"); baseBranch != "" {

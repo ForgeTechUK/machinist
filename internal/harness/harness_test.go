@@ -325,3 +325,16 @@ func TestLogAgentAppendsOneLineEachAcrossSteps(t *testing.T) {
 		t.Fatalf("agents.jsonl = %q", data)
 	}
 }
+
+func TestParseFallbacksReadsHarnessModelPairs(t *testing.T) {
+	got, err := ParseFallbacks(" agy:claude-opus-5-5-high, claude ,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []Choice{{Harness: "agy", Model: "claude-opus-5-5-high"}, {Harness: "claude"}}) {
+		t.Fatalf("ParseFallbacks = %+v", got)
+	}
+	if _, err := ParseFallbacks("nope:x"); err == nil {
+		t.Fatal("an unknown harness passed")
+	}
+}

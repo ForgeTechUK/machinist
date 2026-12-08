@@ -106,6 +106,8 @@ var CheckpointControlFiles = []string{
 	// which publish reads to show no excluded harness worked on the job.
 	"lane.json",
 	"agents.jsonl",
+	// ladder.json: the rung the job's fixers have climbed to.
+	"ladder.json",
 	// Files over MaxControlFileBytes are left out, so a long log is not.
 	"lint.log",
 }

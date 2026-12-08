@@ -100,6 +100,29 @@ func MergeOverride(baseHarness, baseModel, overHarness, overModel string) (strin
 // remaining choice becomes its harness.
 const ExcludeEnv = "MACHINIST_EXCLUDE_HARNESS"
 
+// FallbackEnv replaces the agent's fallbacks after any override, as
+// harness:model pairs, comma-separated (model optional), so a step that
+// names its harness and model can still move sideways when it is out of
+// credit, such as Opus through agy.
+const FallbackEnv = "MACHINIST_FALLBACK"
+
+// ParseFallbacks reads FallbackEnv's value.
+func ParseFallbacks(value string) ([]Choice, error) {
+	var choices []Choice
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		name, model, _ := strings.Cut(entry, ":")
+		if _, ok := Find(name); !ok {
+			return nil, fmt.Errorf("fallback harness must be one of %s, not %q", strings.Join(Names(), ", "), name)
+		}
+		choices = append(choices, Choice{Harness: name, Model: model})
+	}
+	return choices, nil
+}
+
 // Exclude returns a copy of the agent without the named harnesses among its
 // choices. It fails when nothing is left.
 func (a Agent) Exclude(names []string) (Agent, error) {
