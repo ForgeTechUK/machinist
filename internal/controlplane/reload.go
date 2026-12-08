@@ -624,7 +624,9 @@ func presetsEqual(a, b factory.Preset) bool {
 		slices.Equal(a.RunsOn, b.RunsOn) &&
 		maps.EqualFunc(a.Inputs, b.Inputs, inputsEqual) &&
 		slices.EqualFunc(a.OnMerge, b.OnMerge, triggerSpecsEqual) &&
-		slices.EqualFunc(a.Steps, b.Steps, stepsEqual)
+		slices.EqualFunc(a.Steps, b.Steps, stepsEqual) &&
+		(a.OnFailure == nil) == (b.OnFailure == nil) &&
+		(a.OnFailure == nil || stepsEqual(*a.OnFailure, *b.OnFailure))
 }
 
 func automationsEqual(a, b factory.Automation) bool {

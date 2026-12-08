@@ -459,3 +459,46 @@ export function creditOf(runners = [], now = Date.now()) {
     reduced,
   };
 }
+
+const doctorActions = {
+  retry: "Retry",
+  factory_bug: "Factory fix",
+  file_forge_issue: "Filed an issue",
+  relabel_queue_done: "Back to the merge queue",
+  ask: "Your call",
+  none: "Nothing to do",
+};
+
+// whyNeedsYou is the "Why this needs you" panel for a job: what its doctor
+// (the pipeline's on_failure hook) said about its latest failure, or, for a
+// pull request the merge queue holds for a person, what the queue asks.
+// Null when there is nothing to say.
+export function whyNeedsYou(ticket, queue = null) {
+  const doctor = ticket?.doctor && typeof ticket.doctor === "object" ? ticket.doctor : null;
+  if (doctor) {
+    const action = doctor.action && typeof doctor.action === "object" ? doctor.action : {};
+    const text = value => (typeof value === "string" ? value.trim() : "");
+    return {
+      what: text(doctor.what),
+      needsYou: doctor.needs_you === true,
+      why: text(doctor.why) || text(action.why),
+      action: doctorActions[action.kind] || text(action.kind),
+      ask: text(action.question),
+      outcome: text(doctor.outcome),
+      model: text(doctor.model),
+      fallback: doctor.fallback === true,
+    };
+  }
+  if (!ticket?.pr_number || jobState(ticket) !== "needs_you") return null;
+  const prs = queue ? [...(queue.next || []), ...(queue.held || [])] : [];
+  const pr = prs.find(one => Number(one?.n) === Number(ticket.pr_number));
+  const asks = Array.isArray(pr?.needs_ok) ? pr.needs_ok.filter(one => typeof one === "string" && one.trim()) : [];
+  if (asks.length) {
+    return { what: "The merge queue holds this pull request for your ok.", needsYou: true, why: asks.join("; "), action: "Your call", ask: "", outcome: "", model: "", fallback: false };
+  }
+  const labels = Array.isArray(ticket.pr_labels) ? ticket.pr_labels : [];
+  if (!labels.some(name => name.startsWith("queue:"))) {
+    return { what: "The pull request has no merge-queue label, so nothing will merge it.", needsYou: true, why: "Label it queue:done to queue it, or close it.", action: "Your call", ask: "", outcome: "", model: "", fallback: false };
+  }
+  return null;
+}

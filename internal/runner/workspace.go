@@ -201,7 +201,11 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		return RunResult{State: StateFailed, Error: fmt.Sprintf("keep the GitHub token: %v", err)}
 	}
 	workspace.Environment = environment
-	log, err := newEventLogForSteps(filepath.Join(runDirectory, "events.jsonl"), len(request.Steps))
+	logSteps := len(request.Steps)
+	if request.OnFailure != nil {
+		logSteps++
+	}
+	log, err := newEventLogForSteps(filepath.Join(runDirectory, "events.jsonl"), logSteps)
 	if err != nil {
 		return RunResult{State: StateFailed, Error: err.Error()}
 	}
@@ -359,8 +363,22 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			output.Error = fmt.Sprintf("step %s: %s", step.Name, entry.Error)
 			// Keep an explanation the failing step left in result.md.
 			if result.State == StateFailed || result.State == StateTimedOut {
-				if summary, readErr := readControlFile(workspace.Control, "result.md"); readErr == nil && summary != "" && summary != beforeResult {
+				summary := ""
+				if said, readErr := readControlFile(workspace.Control, "result.md"); readErr == nil && said != "" && said != beforeResult {
+					summary = said
 					output.Report = &protocol.Report{Outcome: protocol.OutcomeFailed, Summary: summary, FailedStep: step.Name}
+				}
+				// The hook runs before the checkpoint, so what it leaves for a
+				// retry (a control file) is restored with the workspace.
+				if request.OnFailure != nil && ctx.Err() == nil {
+					output.Doctor = runOnFailure(ctx, request, workspace, dataDirectory, log, failure{
+						Step:     step.Name,
+						State:    string(result.State),
+						Error:    entry.Error,
+						Summary:  summary,
+						Stages:   results[:index+1],
+						Resuming: request.ResumeFromStep,
+					})
 				}
 				if canCheckpointStep(request.Steps, index) {
 					if cp, cpErr := captureCheckpoint(workspace, request.Branch, request.BaseBranch, step.Name); cpErr == nil {
@@ -368,6 +386,14 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 					}
 				}
 			}
+			break
+		}
+		// A step that finds the job has nothing left to do (the work is
+		// already on main, say) ends the run here, succeeded, with its
+		// reason as the summary; the steps after it are skipped.
+		if finish, readErr := readControlFile(workspace.Control, protocol.FinishFile); readErr == nil && strings.TrimSpace(finish) != "" {
+			output.Report = &protocol.Report{Outcome: protocol.OutcomeNoChange, Summary: strings.TrimSpace(finish)}
+			_ = os.Remove(filepath.Join(workspace.Control, protocol.FinishFile))
 			break
 		}
 		if resumeIdx >= 0 && index == checkoutIdx && index < resumeIdx && !restored {
@@ -396,6 +422,57 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		output.Backlog = leftBacklog(workspace.Control)
 	}
 	return output
+}
+
+// failure is what protocol.FailureFile tells a pipeline's on_failure hook.
+type failure struct {
+	Step     string                 `json:"step"`
+	State    string                 `json:"state"`
+	Error    string                 `json:"error,omitempty"`
+	Summary  string                 `json:"summary,omitempty"`
+	Stages   []protocol.StageResult `json:"stages,omitempty"`
+	Resuming string                 `json:"resumed_from,omitempty"`
+}
+
+// runOnFailure runs the pipeline's on_failure hook after a step failed, with
+// the failure in protocol.FailureFile, and returns what it left in
+// protocol.DoctorFile. The hook has its own timeout, apart from the run's,
+// so a step that used up the run's time can still be explained. Its exit
+// status and output change nothing about the run.
+func runOnFailure(ctx context.Context, request RunRequest, workspace Workspace, dataDirectory string, log *eventLog, failed failure) json.RawMessage {
+	hook := *request.OnFailure
+	_ = os.Remove(filepath.Join(workspace.Control, protocol.DoctorFile))
+	body, err := json.Marshal(failed)
+	if err != nil {
+		return nil
+	}
+	if err := os.WriteFile(filepath.Join(workspace.Control, protocol.FailureFile), body, 0o600); err != nil {
+		return nil
+	}
+	remaining := time.Duration(hook.TimeoutMillis) * time.Millisecond
+	if remaining <= 0 {
+		remaining = defaultOnFailureTimeout
+	}
+	if _, err := runStep(ctx, request, hook, workspace, dataDirectory, log, remaining, io.Discard); err != nil {
+		_ = log.appendOutput("stderr", []byte("on_failure: "+err.Error()+"\n"))
+	}
+	return leftDoctor(workspace.Control)
+}
+
+// defaultOnFailureTimeout bounds a hook whose request carries no timeout.
+const defaultOnFailureTimeout = 20 * time.Minute
+
+// leftDoctor is the JSON object the hook left in protocol.DoctorFile, or nil.
+func leftDoctor(control string) json.RawMessage {
+	body, err := readControlFile(control, protocol.DoctorFile)
+	if err != nil || body == "" || len(body) > protocol.MaxControlFileBytes {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal([]byte(body), &object) != nil {
+		return nil
+	}
+	return json.RawMessage(body)
 }
 
 // leftBacklog is the backlog a step left in protocol.BacklogFile, or nil. A

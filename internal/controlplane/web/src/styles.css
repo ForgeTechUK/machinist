@@ -271,6 +271,7 @@ a.source:hover span { text-decoration: underline; }
 .board-card-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13.5px; font-weight: 500; line-height: 1.42; letter-spacing: -.008em; overflow-wrap: anywhere; }
 .board-card-title::after { position: absolute; inset: 0; content: ""; }
 .board-card-now { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; border-top: 1px solid var(--border-subtle); padding-top: 7px; font-size: 11.5px; }
+.board-card-why { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; border-top: 1px solid var(--border-subtle); padding-top: 7px; color: var(--muted-foreground); font-size: 11.5px; line-height: 1.4; }
 .board-card-step { color: var(--info, var(--primary)); font-weight: 500; font-variant-numeric: tabular-nums; }
 .board-card-action { overflow: hidden; color: var(--muted-foreground); font-family: var(--font-mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
 .board-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
@@ -322,6 +323,8 @@ a.source:hover span { text-decoration: underline; }
 .job-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .job-actions .pill { margin-top: 0; }
 .job-failure { border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); background: var(--danger-soft); }
+.job-why { border-color: color-mix(in srgb, var(--warning, var(--danger)) 38%, var(--border)); }
+.job-why .label { display: flex; align-items: center; gap: 6px; }
 .job-failure .label { display: flex; align-items: center; gap: 6px; color: var(--danger); }
 .gate-panel { display: flex; flex-direction: column; gap: 12px; border-color: color-mix(in srgb, var(--warning) 44%, var(--border)); background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 7%, var(--surface)), var(--surface) 55%); }
 .gate-panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -384,4 +384,18 @@ test("a job waiting at a gate with a pull request in the merge queue sits in tha
   ]);
   assert.deepEqual(board.merge_queue.map(job => job.ticket.id), ["a"]);
   assert.deepEqual(board.needs_you.map(job => job.ticket.id), ["b"]);
+});
+
+test("whyNeedsYou reads the doctor's note, then the merge queue's ask", () => {
+  const failed = { state: "failed", doctor: { what: "red found every criterion already met", needs_you: false, action: { kind: "retry", why: "a flake" }, outcome: "Retried (1 of 2).", model: "claude-opus-5-5" } };
+  const why = whyNeedsYou(failed);
+  assert.equal(why.what, "red found every criterion already met");
+  assert.equal(why.needsYou, false);
+  assert.equal(why.action, "Retry");
+  assert.equal(why.outcome, "Retried (1 of 2).");
+  const held = { state: "pr_ready", pr_number: 3877, pr_labels: ["queue:done", "needs-martyn"] };
+  assert.match(whyNeedsYou(held, { next: [{ n: 3877, needs_ok: ["a new dependency: x"] }] }).why, /new dependency/);
+  assert.match(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: [] }).what, /no merge-queue label/);
+  assert.equal(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: ["queue:done"] }), null, "a queued pull request needs nobody");
+  assert.equal(whyNeedsYou({ state: "failed" }), null);
 });

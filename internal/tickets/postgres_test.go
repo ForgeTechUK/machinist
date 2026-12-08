@@ -819,8 +819,16 @@ func TestPostgresMigrationV12RecordsTheRunningAgent(t *testing.T) {
 }
 
 func TestPostgresMigrationV13RecordsThePullRequestsLabels(t *testing.T) {
-	last := postgresMigrations[len(postgresMigrations)-1]
+	last := postgresMigrationAt(t, 13)
 	if last.version != 13 || !strings.Contains(strings.Join(last.statements, "\n"), `ALTER TABLE tickets ADD COLUMN IF NOT EXISTS pr_labels`) {
+		t.Fatalf("latest postgres migration = %+v", last)
+	}
+}
+
+func TestPostgresMigrationV14KeepsTheDoctorsNote(t *testing.T) {
+	last := postgresMigrations[len(postgresMigrations)-1]
+	joined := strings.Join(last.statements, "\n")
+	if last.version != 14 || !strings.Contains(joined, "doctor TEXT") || !strings.Contains(joined, "doctor_retries") || !strings.Contains(joined, "doctor_signatures") {
 		t.Fatalf("latest postgres migration = %+v", last)
 	}
 }

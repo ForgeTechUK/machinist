@@ -64,11 +64,15 @@ type RunRequest struct {
 	Prompt         string            `json:"prompt"`
 	// Files are the factory's prompts and scripts, by path such as
 	// prompts/plan.md. They are written to the control directory.
-	Files         map[string]string `json:"files,omitempty"`
-	Steps         []Step            `json:"steps"`
-	TimeoutMillis int64             `json:"timeout_millis"`
-	GitName       string            `json:"git_name"`
-	GitEmail      string            `json:"git_email"`
+	Files map[string]string `json:"files,omitempty"`
+	Steps []Step            `json:"steps"`
+	// OnFailure, when set, runs once after a step fails or times out, before
+	// the run ends. It reads protocol.FailureFile and may leave
+	// protocol.DoctorFile; it never changes the run's outcome.
+	OnFailure     *Step  `json:"on_failure,omitempty"`
+	TimeoutMillis int64  `json:"timeout_millis"`
+	GitName       string `json:"git_name"`
+	GitEmail      string `json:"git_email"`
 	// GitHubToken is a short-lived token for Repository alone, when the
 	// control plane has a GitHub App. Without it, the runner uses GH_TOKEN.
 	GitHubToken string `json:"github_token,omitempty"`
@@ -107,6 +111,8 @@ type RunResult struct {
 	Triggers []protocol.TriggerRequest `json:"triggers,omitempty"`
 	// Backlog is what a step left in protocol.BacklogFile, when the run succeeded.
 	Backlog json.RawMessage `json:"backlog,omitempty"`
+	// Doctor is what the on_failure hook left in protocol.DoctorFile.
+	Doctor json.RawMessage `json:"doctor,omitempty"`
 }
 
 // ValidRunID reports whether value has the form run_ and 24 hex characters.

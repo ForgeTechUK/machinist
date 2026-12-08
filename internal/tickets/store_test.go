@@ -1768,3 +1768,36 @@ func TestIssueContentionOnRerunAndReplyReturnsErrStillWorking(t *testing.T) {
 		}
 	})
 }
+
+func TestTheDoctorRetriesAFailureOnceAndAtMostTwice(t *testing.T) {
+	store := openStore(t)
+	ticket := createTicket(t, store, "api:doctor")
+	fail := func() {
+		t.Helper()
+		if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail()
+	if err := store.SetDoctor(t.Context(), ticket.ID, json.RawMessage(`{"what":"a flaky fuzz test"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.Ticket(t.Context(), ticket.ID); string(got.Doctor) != `{"what":"a flaky fuzz test"}` {
+		t.Fatalf("doctor = %s", got.Doctor)
+	}
+	again, err := store.DoctorRetry(t.Context(), ticket.ID, "ci:FuzzStartExportRequest", "", "The doctor retried the job.")
+	if err != nil || again.State != StateWorking || again.DoctorRetries != 1 || len(again.Doctor) != 0 {
+		t.Fatalf("first retry: %+v, %v", again, err)
+	}
+	fail()
+	if _, err := store.DoctorRetry(t.Context(), ticket.ID, "ci:FuzzStartExportRequest", "", "again"); !errors.Is(err, ErrDoctorRetrySpent) {
+		t.Fatalf("the same failure twice: err = %v", err)
+	}
+	if _, err := store.DoctorRetry(t.Context(), ticket.ID, "red:bookkeeping", "", "again"); err != nil {
+		t.Fatalf("a second failure: %v", err)
+	}
+	fail()
+	if _, err := store.DoctorRetry(t.Context(), ticket.ID, "green:timeout", "", "again"); !errors.Is(err, ErrDoctorRetrySpent) {
+		t.Fatalf("a third retry: err = %v", err)
+	}
+}

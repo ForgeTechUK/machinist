@@ -121,6 +121,8 @@ type Options struct {
 	// With a GitHub App it is the app's bot account, so commits show as the
 	// app's and not a person's.
 	Identity IdentityFinder
+	// DoctorFix is where a doctor's factory bug starts a fix job.
+	DoctorFix DoctorFix
 	// PRInterval is the time between checks of open pull requests.
 	PRInterval time.Duration
 	Log        io.Writer
@@ -524,6 +526,11 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 	for index, step := range preset.Steps {
 		steps[index] = preset.EffectiveStep(step)
 	}
+	var onFailure *runner.Step
+	if preset.OnFailure != nil {
+		hook := preset.EffectiveStep(*preset.OnFailure)
+		onFailure = &hook
+	}
 	var checkpoint *protocol.Checkpoint
 	if claim.Run.ResumeFromStep != "" {
 		checkpoint, err = e.Store.RunCheckpoint(ctx, claim.Run.CheckpointRunID)
@@ -562,6 +569,7 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 		Prompt:         tickets.RenderLog(claim.Entries),
 		Files:          cfg.factory.Files,
 		Steps:          steps,
+		OnFailure:      onFailure,
 		TimeoutMillis:  timeoutMillis,
 		GitName:        gitName,
 		GitEmail:       gitEmail,
@@ -798,6 +806,9 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 	}
 	if transitioned && enqueuedTriggers > 0 {
 		e.deliverTriggersBestEffort(ctx, ticket.ID)
+	}
+	if transitioned && ticket.State == tickets.StateFailed && len(completion.Doctor) > 0 {
+		e.applyDoctor(ctx, ticket, completion.Doctor)
 	}
 	return nil
 }

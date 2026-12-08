@@ -72,6 +72,9 @@ type Completion struct {
 	// Backlog is what a succeeded run left in BacklogFile: work waiting to
 	// become jobs, for the jobs board's Blocked and Queued columns.
 	Backlog json.RawMessage `json:"backlog,omitempty"`
+	// Doctor is what a failed run's on_failure hook left in DoctorFile: its
+	// diagnosis and the action it asks for (a JSON object).
+	Doctor json.RawMessage `json:"doctor,omitempty"`
 }
 
 // TriggerRequest records a downstream preset triggered by a trigger step during
@@ -139,6 +142,18 @@ func (c *Checkpoint) SizeBytes() int {
 // ShipFile is where machinist merge leaves the Ship for the control plane, in
 // the control directory.
 const ShipFile = "ship.json"
+
+// FinishFile, left by a step that succeeded, ends the run there as
+// succeeded: the steps after it are skipped, and its text is the summary.
+const FinishFile = "finish.md"
+
+// FailureFile is what the runner writes in the control directory before a
+// pipeline's on_failure hook runs: the failed step, its error and summary.
+const FailureFile = "failure.json"
+
+// DoctorFile is where an on_failure hook leaves its diagnosis and the action
+// it asks the control plane for (a JSON object). At most MaxControlFileBytes.
+const DoctorFile = "doctor.json"
 
 // BacklogFile is where a step leaves the work waiting to become jobs (a JSON
 // object with "queued" and "blocked" lists), for the jobs board. At most

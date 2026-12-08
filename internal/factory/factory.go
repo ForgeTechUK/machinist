@@ -138,6 +138,10 @@ type Preset struct {
 	// request merges.
 	OnMerge []TriggerSpec
 	Steps   []runner.Step
+	// OnFailure, when set, runs once after a step fails or times out, in the
+	// same workspace, before the run ends: the factory's doctor, say. What it
+	// does never changes the run's outcome.
+	OnFailure *runner.Step
 
 	// inheritedNonEmpty records optional inputs on this preset that are
 	// inherited (directly or across a chained trigger/on_merge graph) to
@@ -277,6 +281,20 @@ func (p Preset) EffectiveStep(step runner.Step) runner.Step {
 	return step
 }
 
+// OnFailureStep names a pipeline's on_failure hook in its run's events.
+const OnFailureStep = "on_failure"
+
+// DefaultOnFailureTimeout bounds an on_failure hook that gives no timeout.
+const DefaultOnFailureTimeout = 20 * time.Minute
+
+func cloneStep(step *runner.Step) *runner.Step {
+	if step == nil {
+		return nil
+	}
+	clone := *step
+	return &clone
+}
+
 // WithOverride returns a copy of p with run-level harness and model overrides
 // applied on top of every step's effective override.
 func (p Preset) WithOverride(harnessName, model string) Preset {
@@ -289,6 +307,7 @@ func (p Preset) WithOverride(harnessName, model string) Preset {
 	// preset model onto a step whose model was cleared by a harness switch.
 	overridden.Harness, overridden.Model = "", ""
 	overridden.OnMerge = cloneTriggerSpecs(p.OnMerge)
+	overridden.OnFailure = cloneStep(p.OnFailure)
 	if len(p.inheritedNonEmpty) > 0 {
 		overridden.inheritedNonEmpty = maps.Clone(p.inheritedNonEmpty)
 	}
@@ -544,6 +563,7 @@ type rawPreset struct {
 	inputs      map[string]Input
 	onMerge     []TriggerSpec
 	hasOnMerge  bool
+	onFailure   *runner.Step
 	steps       []rawStep
 }
 
@@ -861,8 +881,14 @@ func parsePreset(name, body string, agents map[string]harness.Agent) (rawPreset,
 			Description string  `yaml:"description"`
 			Default     *string `yaml:"default"`
 		} `yaml:"inputs"`
-		OnMerge yaml.Node `yaml:"on_merge"`
-		Steps   []struct {
+		OnMerge   yaml.Node `yaml:"on_merge"`
+		OnFailure *struct {
+			Run     string `yaml:"run"`
+			Timeout string `yaml:"timeout"`
+			Harness string `yaml:"harness"`
+			Model   string `yaml:"model"`
+		} `yaml:"on_failure"`
+		Steps []struct {
 			Name        string         `yaml:"name"`
 			Before      string         `yaml:"before"`
 			After       string         `yaml:"after"`
@@ -922,7 +948,25 @@ func parsePreset(name, body string, agents map[string]harness.Agent) (rawPreset,
 	if err != nil {
 		return rawPreset{}, err
 	}
+	var onFailure *runner.Step
+	if hook := settings.OnFailure; hook != nil {
+		if strings.TrimSpace(hook.Run) == "" {
+			return rawPreset{}, errors.New("on_failure: run is required")
+		}
+		hookTimeout, err := parseDuration("on_failure timeout", hook.Timeout)
+		if err != nil {
+			return rawPreset{}, err
+		}
+		if hookTimeout <= 0 {
+			hookTimeout = DefaultOnFailureTimeout
+		}
+		if err := validateHarnessOverride(hook.Harness); err != nil {
+			return rawPreset{}, fmt.Errorf("on_failure: %w", err)
+		}
+		onFailure = &runner.Step{Name: OnFailureStep, Run: hook.Run, TimeoutMillis: hookTimeout.Milliseconds(), Harness: hook.Harness, Model: strings.TrimSpace(hook.Model)}
+	}
 	preset := rawPreset{
+		onFailure:   onFailure,
 		name:        name,
 		extends:     settings.Extends,
 		description: strings.Join(strings.Fields(settings.Description), " "),
@@ -1085,7 +1129,11 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 			inputs:      cloneInputs(base.inputs),
 			onMerge:     cloneTriggerSpecs(base.onMerge),
 			hasOnMerge:  base.hasOnMerge,
+			onFailure:   cloneStep(base.onFailure),
 			steps:       append([]rawStep(nil), base.steps...),
+		}
+		if current.onFailure != nil {
+			merged.onFailure = cloneStep(current.onFailure)
 		}
 		if current.description != "" {
 			merged.description = current.description
@@ -1401,6 +1449,7 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 			Inputs:      cloneInputs(done.inputs),
 			OnMerge:     cloneTriggerSpecs(done.onMerge),
 			Steps:       steps,
+			OnFailure:   cloneStep(done.onFailure),
 		}
 	}
 	if err := validateTriggers(presets, names); err != nil {

@@ -614,3 +614,53 @@ func TestLeftBacklogPassesOnlyAJSONObject(t *testing.T) {
 		t.Fatalf("object = %s", got)
 	}
 }
+
+func TestOnFailureRunsAfterAFailedStepAndCarriesTheDoctor(t *testing.T) {
+	request := stepsRequest(
+		Step{Name: "red", Run: `echo 'tests pass before any code' >&2; exit 1`},
+		Step{Name: "green", Run: "touch built"},
+	)
+	request.OnFailure = &Step{Name: "on_failure", Run: `grep -q '"step":"red"' "$MACHINIST_DIR/failure.json" && grep -q 'tests pass before' "$MACHINIST_DIR/failure.json" && printf '{"what":"red found nothing to test","action":{"kind":"retry","from":"red"}}' > "$MACHINIST_DIR/doctor.json"`}
+	result, workspace := run(t, request)
+	if result.State != StateFailed || result.FailedStep != "red" {
+		t.Fatalf("the hook changed the outcome: %+v", result)
+	}
+	if !strings.Contains(string(result.Doctor), `"kind":"retry"`) {
+		t.Fatalf("doctor = %s", result.Doctor)
+	}
+	if _, err := os.Stat(filepath.Join(workspace.Directory, "built")); !os.IsNotExist(err) {
+		t.Fatal("a step after the failure ran")
+	}
+
+	// A hook that fails or leaves no JSON object leaves no doctor, and the
+	// run still fails as its step did.
+	request.OnFailure = &Step{Name: "on_failure", Run: `echo nope > "$MACHINIST_DIR/doctor.json"; exit 4`}
+	result, _ = run(t, request)
+	if result.State != StateFailed || result.Doctor != nil {
+		t.Fatalf("broken hook: %+v", result)
+	}
+
+	// A run that succeeds never runs the hook.
+	ok := stepsRequest(Step{Name: "red", Run: "true"})
+	ok.OnFailure = &Step{Name: "on_failure", Run: `printf '{}' > "$MACHINIST_DIR/doctor.json"`}
+	result, _ = run(t, ok)
+	if result.State != StateSucceeded || result.Doctor != nil {
+		t.Fatalf("succeeded run: %+v", result)
+	}
+}
+
+func TestAStepCanFinishTheRunEarly(t *testing.T) {
+	result, workspace := run(t, stepsRequest(
+		Step{Name: "scope", Run: `printf 'Every criterion is already met on main.\n' > "$MACHINIST_DIR/finish.md"`},
+		Step{Name: "red", Run: "touch red"},
+	))
+	if result.State != StateSucceeded || result.Report == nil || result.Report.Summary != "Every criterion is already met on main." {
+		t.Fatalf("result = %+v", result)
+	}
+	if result.Stages[1].State != protocol.StageSkipped {
+		t.Fatalf("stages = %+v", result.Stages)
+	}
+	if _, err := os.Stat(filepath.Join(workspace.Directory, "red")); !os.IsNotExist(err) {
+		t.Fatal("a step after the finish ran")
+	}
+}

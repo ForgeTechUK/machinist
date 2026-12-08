@@ -105,6 +105,36 @@ Use this recipe for sensitive repositories, new team rollouts, or when you want 
 per job instead of turning off `github.auto_merge` globally. If you do not want merge-gate
 evaluation or comments at all, define a pipeline whose steps end at `publish`.
 
+## `on_failure`, the doctor, and finishing early
+
+A pipeline may name a hook that runs once after a step fails or times out,
+in the same workspace, before the run ends:
+
+```yaml
+on_failure:
+  run: doctor.sh
+  timeout: 20m
+```
+
+The hook reads `failure.json` in the control directory (the failed step, its
+error and summary) and may leave `doctor.json`, a JSON object that the job
+page shows as "Why this needs you". Its `action.kind` may ask Machinist to:
+
+- `retry`: run the job again, from `action.from` (with the failed run's
+  checkpoint) or from the start. At most two per job, and never twice for the
+  same `action.signature`.
+- `factory_bug`: start one job per `action.signature` on
+  `MACHINIST_DOCTOR_FIX_PIPELINE` in `MACHINIST_DOCTOR_FIX_REPO`, with
+  `action.title` and `action.body` as its prompt.
+
+Any other kind is a note for a person. The hook never changes the failed run's
+outcome, and runs before the checkpoint is taken, so a control file it leaves
+is there when the job resumes.
+
+A step that finds there is nothing left to do may write `finish.md`: the run
+ends there, succeeded, with its text as the summary, and the steps after it
+are skipped.
+
 ## Installing and reloading recipes
 
 ```sh

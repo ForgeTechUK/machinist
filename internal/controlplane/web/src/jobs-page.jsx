@@ -111,6 +111,7 @@ function JobCard({ ticket, state, showState, progress, now }) {
     </div>
     <a className="board-card-title" href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a>
     {state === "running" && progress && (progress.step || progress.action) && <NowDoing job={progress} now={now} />}
+    {typeof ticket.doctor?.what === "string" && ticket.doctor.what && <p className="board-card-why" title="What the doctor found">{ticket.doctor.what}</p>}
     {hasFooter && <div className="board-card-foot">
       {showState && <State value={state} />}
       {isGate && <GateBadge ticket={ticket} />}

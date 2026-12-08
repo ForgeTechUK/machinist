@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -272,6 +273,15 @@ type Ticket struct {
 	// them, such as a merge queue's queue:done, queue:failed or
 	// needs-martyn, so the board can say where the pull request stands.
 	PRLabels []string `json:"pr_labels,omitempty"`
+	// Doctor is what the pipeline's on_failure hook said about the job's
+	// latest failure: why it needs a person, or what Machinist did about it
+	// (a JSON object). It is cleared when the job runs again.
+	Doctor json.RawMessage `json:"doctor,omitempty"`
+	// DoctorRetries counts the runs the doctor started on its own.
+	DoctorRetries int `json:"doctor_retries,omitempty"`
+	// DoctorSignatures are the failures the doctor has already retried, so
+	// it never retries the same failure twice.
+	DoctorSignatures []string `json:"-"`
 	// MergeGateDecision, MergeGateRisk and MergeGateReason record the merge
 	// gate's judgment when the merge-gate step ran. All three are empty when
 	// no merge gate ran.
@@ -531,6 +541,10 @@ func openSQLite(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = addColumns(db, "tickets", "doctor TEXT NOT NULL DEFAULT ''", "doctor_retries INTEGER NOT NULL DEFAULT 0", "doctor_signatures TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = addColumns(db, "tickets", "origin TEXT NOT NULL DEFAULT ''", "source_url TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
@@ -769,7 +783,7 @@ func decodeVars(raw string) (map[string]string, error) {
 	return vars, nil
 }
 
-const ticketColumns = `id,source,origin,source_url,repo,COALESCE(base_branch,''),issue_number,title,state,agent,COALESCE(harness,''),COALESCE(model,''),COALESCE(runs_on,''),COALESCE(vars,''),pr_number,COALESCE(previous_pr_number,0),created_by,human_commits,merged_at,created_at,updated_at,COALESCE(pr_state,''),pr_state_at,COALESCE(shipping,''),COALESCE(merge_gate_decision,''),COALESCE(merge_gate_risk,''),COALESCE(merge_gate_reason,''),COALESCE(steward_retries,0),COALESCE(gate_step,''),COALESCE(gate_message,''),COALESCE(gate_details,''),gate_waiting_since,gate_timeout_at,COALESCE(gate_decided_by,''),gate_decided_at,COALESCE(gate_decision,''),COALESCE(gate_reason,''),remaining_timeout_ms,COALESCE(parent_ticket_id,''),COALESCE(merge_sha,''),COALESCE(pr_labels,'')`
+const ticketColumns = `id,source,origin,source_url,repo,COALESCE(base_branch,''),issue_number,title,state,agent,COALESCE(harness,''),COALESCE(model,''),COALESCE(runs_on,''),COALESCE(vars,''),pr_number,COALESCE(previous_pr_number,0),created_by,human_commits,merged_at,created_at,updated_at,COALESCE(pr_state,''),pr_state_at,COALESCE(shipping,''),COALESCE(merge_gate_decision,''),COALESCE(merge_gate_risk,''),COALESCE(merge_gate_reason,''),COALESCE(steward_retries,0),COALESCE(gate_step,''),COALESCE(gate_message,''),COALESCE(gate_details,''),gate_waiting_since,gate_timeout_at,COALESCE(gate_decided_by,''),gate_decided_at,COALESCE(gate_decision,''),COALESCE(gate_reason,''),remaining_timeout_ms,COALESCE(parent_ticket_id,''),COALESCE(merge_sha,''),COALESCE(pr_labels,''),COALESCE(doctor,''),COALESCE(doctor_retries,0),COALESCE(doctor_signatures,'')`
 
 type scanner interface{ Scan(...any) error }
 
@@ -777,9 +791,9 @@ func scanTicket(row scanner) (Ticket, error) {
 	var ticket Ticket
 	var issue, pr, commits, remainingTimeout sql.NullInt64
 	var merged, prStateAt, gateWaitingSince, gateTimeoutAt, gateDecidedAt sql.NullString
-	var runsOn, rawVars, created, updated, prLabels string
+	var runsOn, rawVars, created, updated, prLabels, doctor, doctorSignatures string
 	var gate Gate
-	if err := row.Scan(&ticket.ID, &ticket.Source, &ticket.Origin, &ticket.SourceURL, &ticket.Repo, &ticket.BaseBranch, &issue, &ticket.Title, &ticket.State, &ticket.Agent, &ticket.Harness, &ticket.Model, &runsOn, &rawVars, &pr, &ticket.PreviousPRNumber, &ticket.CreatedBy, &commits, &merged, &created, &updated, &ticket.PRState, &prStateAt, &ticket.Shipping, &ticket.MergeGateDecision, &ticket.MergeGateRisk, &ticket.MergeGateReason, &ticket.StewardRetries, &gate.Step, &gate.Message, &gate.Details, &gateWaitingSince, &gateTimeoutAt, &gate.DecidedBy, &gateDecidedAt, &gate.Decision, &gate.Reason, &remainingTimeout, &ticket.ParentTicketID, &ticket.MergeSHA, &prLabels); err != nil {
+	if err := row.Scan(&ticket.ID, &ticket.Source, &ticket.Origin, &ticket.SourceURL, &ticket.Repo, &ticket.BaseBranch, &issue, &ticket.Title, &ticket.State, &ticket.Agent, &ticket.Harness, &ticket.Model, &runsOn, &rawVars, &pr, &ticket.PreviousPRNumber, &ticket.CreatedBy, &commits, &merged, &created, &updated, &ticket.PRState, &prStateAt, &ticket.Shipping, &ticket.MergeGateDecision, &ticket.MergeGateRisk, &ticket.MergeGateReason, &ticket.StewardRetries, &gate.Step, &gate.Message, &gate.Details, &gateWaitingSince, &gateTimeoutAt, &gate.DecidedBy, &gateDecidedAt, &gate.Decision, &gate.Reason, &remainingTimeout, &ticket.ParentTicketID, &ticket.MergeSHA, &prLabels, &doctor, &ticket.DoctorRetries, &doctorSignatures); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Ticket{}, ErrNotFound
 		}
@@ -787,6 +801,10 @@ func scanTicket(row scanner) (Ticket, error) {
 	}
 	ticket.RunsOn = splitLabels(runsOn)
 	ticket.PRLabels = splitLabels(prLabels)
+	if doctor != "" && json.Valid([]byte(doctor)) {
+		ticket.Doctor = json.RawMessage(doctor)
+	}
+	ticket.DoctorSignatures = splitLabels(doctorSignatures)
 	var err error
 	if ticket.Vars, err = decodeVars(rawVars); err != nil {
 		return Ticket{}, err
@@ -1862,6 +1880,57 @@ func (s *Store) Repipeline(ctx context.Context, ticketID, by, preset string, var
 	return s.replyAs(ctx, ticketID, by, TouchRerun, []Comment{{Body: body}}, "", &repipe{preset: preset, vars: encoded})
 }
 
+// MaxDoctorRetries is how many runs the doctor may start on one job.
+const MaxDoctorRetries = 2
+
+// ErrDoctorRetrySpent means the doctor may not retry the job: it has used
+// its retries, or it already retried this failure.
+var ErrDoctorRetrySpent = errors.New("the doctor has no retry left for this failure")
+
+// SetDoctor keeps what a failed run's on_failure hook said about the job,
+// for the job's "Why this needs you" panel. It never changes the job's state.
+func (s *Store) SetDoctor(ctx context.Context, ticketID string, doctor json.RawMessage) error {
+	if len(doctor) > 0 && !json.Valid(doctor) {
+		return errors.New("the doctor's note is not JSON")
+	}
+	result, err := s.q().ExecContext(ctx, `UPDATE tickets SET doctor=? WHERE id=?`, string(doctor), ticketID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DoctorRetry runs a failed job again because its doctor asked to, from
+// fromStep (with the failed run's checkpoint) or from the start. It refuses
+// with ErrDoctorRetrySpent after MaxDoctorRetries, or for a failure whose
+// signature it already retried, so a doctor can never loop a job. It is not
+// a person's touch.
+func (s *Store) DoctorRetry(ctx context.Context, ticketID, signature, fromStep, note string) (Ticket, error) {
+	signature = strings.ReplaceAll(strings.TrimSpace(signature), ",", ";")
+	ticket, err := s.Ticket(ctx, ticketID)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if ticket.DoctorRetries >= MaxDoctorRetries || signature == "" || slices.Contains(ticket.DoctorSignatures, signature) {
+		return Ticket{}, ErrDoctorRetrySpent
+	}
+	signatures := strings.Join(append(slices.Clone(ticket.DoctorSignatures), signature), ",")
+	if _, err := s.q().ExecContext(ctx, `UPDATE tickets SET doctor_retries=doctor_retries+1,doctor_signatures=? WHERE id=? AND doctor_retries=?`, signatures, ticketID, ticket.DoctorRetries); err != nil {
+		return Ticket{}, err
+	}
+	fromStep = strings.TrimSpace(fromStep)
+	if fromStep != "" {
+		ticket, err = s.replyAs(ctx, ticketID, "doctor", "", []Comment{{Body: note}}, fromStep, nil)
+		if !errors.Is(err, ErrNoCheckpoint) {
+			return ticket, err
+		}
+	}
+	return s.replyAs(ctx, ticketID, "doctor", "", []Comment{{Body: note}}, "", nil)
+}
+
 // repipe is the pipeline a rerun moves its ticket onto.
 type repipe struct {
 	preset string
@@ -1959,7 +2028,7 @@ func (s *Store) replyAs(ctx context.Context, ticketID, by, kind string, comments
 		// again that it started and how it ends. A pull request that merged or
 		// closed is finished with, so the new run opens and counts its own. An
 		// open one stays, so the new run keeps working on it.
-		if _, err = tx.ExecContext(ctx, `UPDATE tickets SET state=?,pr_state=NULL,pr_state_at=NULL,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',steward_retries=0,resume_from_step=?,resume_checkpoint_run=?,gate_step='',gate_message='',gate_details='',gate_waiting_since=NULL,gate_timeout_at=NULL,gate_decided_by='',gate_decided_at=NULL,gate_decision='',gate_reason='',remaining_timeout_ms=NULL,updated_at=? WHERE id=?`, StateWorking, fromStep, checkpointRunID, stamp(now), ticketID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE tickets SET doctor='',state=?,pr_state=NULL,pr_state_at=NULL,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',steward_retries=0,resume_from_step=?,resume_checkpoint_run=?,gate_step='',gate_message='',gate_details='',gate_waiting_since=NULL,gate_timeout_at=NULL,gate_decided_by='',gate_decided_at=NULL,gate_decision='',gate_reason='',remaining_timeout_ms=NULL,updated_at=? WHERE id=?`, StateWorking, fromStep, checkpointRunID, stamp(now), ticketID); err != nil {
 			return err
 		}
 		if ticket.MergedAt != nil || ticket.PRState == PRMerged || ticket.PRState == PRClosed {
@@ -1978,8 +2047,10 @@ func (s *Store) replyAs(ctx context.Context, ticketID, by, kind string, comments
 				return err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO human_touches(ticket_id,kind,author,at) VALUES(?,?,?,?)`, ticketID, kind, by, stamp(now)); err != nil {
-			return err
+		if kind != "" {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO human_touches(ticket_id,kind,author,at) VALUES(?,?,?,?)`, ticketID, kind, by, stamp(now)); err != nil {
+				return err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM tracker_reports WHERE ticket_id=? AND kind IN (?,?,?,?,?,?)`, ticketID, ReportStarted, ReportGate, ReportFailed, ReportMerged, ReportClosed, ReportFinished); err != nil {
 			return err

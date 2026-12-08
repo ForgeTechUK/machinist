@@ -215,8 +215,14 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 			return pullRequest{client: client, repository: repository, number: number}
 		},
 		Reviews: humanReviews(client),
-		Post:    client.PostComment,
-		Notify:  notifier,
+		// MACHINIST_DOCTOR_FIX_REPO and MACHINIST_DOCTOR_FIX_PIPELINE say
+		// where a doctor's factory bug starts its fix job.
+		DoctorFix: engine.DoctorFix{
+			Repo:     strings.TrimSpace(os.Getenv("MACHINIST_DOCTOR_FIX_REPO")),
+			Pipeline: strings.TrimSpace(os.Getenv("MACHINIST_DOCTOR_FIX_PIPELINE")),
+		},
+		Post:   client.PostComment,
+		Notify: notifier,
 		Trigger: func(ctx context.Context, req engine.TriggerRequest) (tickets.Ticket, bool, error) {
 			tk, created, err := intake.Trigger(ctx, sources.TriggerRequest{
 				Key:            req.Key,

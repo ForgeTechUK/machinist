@@ -264,3 +264,42 @@ func TestShippedCheckAndUpgradeSupportPipelinesAndLegacyPresets(t *testing.T) {
 		t.Fatalf("CheckAgainst(v2 after upgrade) = %+v, err = %v", remaining, err)
 	}
 }
+
+func TestOnFailureHookParsesAndIsInherited(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"pipelines/forge.yaml": `description: Build.
+on_failure:
+  run: doctor.sh
+  timeout: 15m
+steps:
+  - name: build
+    run: echo build
+`,
+		"pipelines/docs.yaml": `description: Docs.
+extends: forge
+`,
+		"pipelines/plain.yaml": `description: No hook.
+steps:
+  - name: build
+    run: echo build
+`,
+	})
+	loaded, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	hook := loaded.Presets["forge"].OnFailure
+	if hook == nil || hook.Run != "doctor.sh" || hook.TimeoutMillis != 15*60*1000 || hook.Name != OnFailureStep {
+		t.Fatalf("forge hook = %+v", hook)
+	}
+	if got := loaded.Presets["docs"].OnFailure; got == nil || got.Run != "doctor.sh" {
+		t.Fatalf("an extending pipeline lost the hook: %+v", got)
+	}
+	if got := loaded.Presets["plain"].OnFailure; got != nil {
+		t.Fatalf("plain hook = %+v", got)
+	}
+	bad := writeFiles(t, map[string]string{"pipelines/bad.yaml": "description: x.\non_failure:\n  timeout: 5m\nsteps:\n  - name: a\n    run: echo\n"})
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "on_failure") {
+		t.Fatalf("a hook with no run: err = %v", err)
+	}
+}
