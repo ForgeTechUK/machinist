@@ -357,6 +357,15 @@ test("a finished job's card goes where its pull request stands in the merge queu
   assert.equal(prColumn(pr(["queue:failed"])), "sent_back");
   assert.equal(prColumn(pr(["queue:done", "needs-martyn"])), "needs_you", "held for a person beats in the queue");
   assert.equal(prColumn(pr([])), "needs_you");
+  assert.equal(prColumn(pr(["queue:done", "needs-martyn", "martyn-ok"])), "merge_queue", "an ok answers its needs- label");
+  assert.equal(prColumn(pr(["queue:failed", "needs-martyn", "martyn-ok"])), "sent_back", "red is the factory's to fix first");
+  assert.equal(prColumn(pr(["queue:conflict", "needs-martyn"])), "sent_back");
+  // The pill says the same as the column, so a queued pull request never reads Needs you.
+  assert.equal(jobState(pr(["queue:hold"])), "in_merge_queue");
+  assert.equal(jobState(pr(["queue:failed", "needs-martyn", "martyn-ok"])), "sent_back");
+  assert.equal(jobState(pr(["needs-martyn"])), "needs_you");
+  assert.equal(stateLabels.in_merge_queue, "In merge queue");
+  assert.ok(isFinished("sent_back") && isFinished("in_merge_queue"));
   assert.equal(queueLabel(pr(["product:core", "queue:failed"])), "queue:failed");
   const board = boardOf([pr(["queue:done"]), pr(["queue:failed"]), pr(["needs-martyn"])]);
   assert.deepEqual([board.merge_queue.length, board.sent_back.length, board.needs_you.length], [1, 1, 1]);

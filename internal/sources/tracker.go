@@ -528,8 +528,8 @@ func (p *Poller) handle(ctx context.Context, assignment Assignment) (handled, er
 		fmt.Fprintf(p.log(), "machinist: %s issue %s ignored: %s\n", name, assignment.Identifier, actorReason)
 		return handledSkipped, nil
 	}
-	if _, err := p.Store.TicketBySourceKey(ctx, assignment.Key); err == nil {
-		return handledSkipped, nil
+	if existing, err := p.Store.TicketBySourceKey(ctx, assignment.Key); err == nil {
+		return p.relabelled(ctx, assignment, existing)
 	} else if !errors.Is(err, tickets.ErrNotFound) {
 		return handledLater, err
 	}
@@ -576,6 +576,50 @@ func (p *Poller) handle(ctx context.Context, assignment Assignment) (handled, er
 		return handledSkipped, nil
 	}
 	fmt.Fprintf(p.log(), "machinist: %s issue %s started job %s\n", name, assignment.Identifier, ticket.ID)
+	return handledStarted, nil
+}
+
+// relabelled moves an issue's ended job onto the pipeline its pipeline:
+// label now names, and runs it from that pipeline's first step. One issue
+// still has one job: a new label changes which pipeline that job runs, so an
+// issue relabelled after its job failed (pipeline:docs for a docs ticket, say)
+// runs the new pipeline rather than waiting for a reply that would re-run the
+// old one. Only a label counts: an issue with none keeps the pipeline it
+// started on, and a job still going is left alone until it ends.
+func (p *Poller) relabelled(ctx context.Context, assignment Assignment, existing tickets.Ticket) (handled, error) {
+	name := p.Tracker.Name()
+	selected, fromLabel, reason := p.Rules.Pipeline(assignment)
+	if reason != "" || !fromLabel || selected == existing.Agent {
+		return handledSkipped, nil
+	}
+	switch existing.State {
+	case tickets.StateFailed, tickets.StateCancelled, tickets.StateDone:
+	default:
+		fmt.Fprintf(p.log(), "machinist: %s issue %s is labelled pipeline %s, but job %s is still on %s; it switches once that ends\n", name, assignment.Identifier, selected, existing.ID, existing.Agent)
+		return handledSkipped, nil
+	}
+	// A job whose pull request merged is finished with: the label is history.
+	if existing.PRState == tickets.PRMerged || existing.MergedAt != nil {
+		return handledSkipped, nil
+	}
+	resolvedPreset, resolvedVars, validationReason := p.validatePipeline(selected)
+	if validationReason != "" {
+		fmt.Fprintf(p.log(), "machinist: %s issue %s ignored: %s\n", name, assignment.Identifier, validationReason)
+		return handledSkipped, p.invalidPipeline(ctx, assignment, validationReason, true)
+	}
+	if !p.allow(p.clock()) {
+		fmt.Fprintf(p.log(), "machinist: %s issue %s waits: %d jobs started in the last hour\n", name, assignment.Identifier, p.MaxJobsPerHour)
+		return handledLater, nil
+	}
+	note := fmt.Sprintf("The issue's label changed the pipeline from %s to %s, so the job runs again on %s.", existing.Agent, resolvedPreset, resolvedPreset)
+	if _, err := p.Store.Repipeline(ctx, existing.ID, name, resolvedPreset, resolvedVars, note); err != nil {
+		p.unallow()
+		if errors.Is(err, tickets.ErrStillWorking) {
+			return handledSkipped, nil
+		}
+		return handledLater, err
+	}
+	fmt.Fprintf(p.log(), "machinist: %s issue %s moved job %s from %s to %s\n", name, assignment.Identifier, existing.ID, existing.Agent, resolvedPreset)
 	return handledStarted, nil
 }
 

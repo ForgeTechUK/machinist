@@ -1841,6 +1841,33 @@ func (s *Store) Rerun(ctx context.Context, ticketID, by string) (Ticket, error) 
 	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "")
 }
 
+// Repipeline moves an ended ticket onto another pipeline and runs it again
+// from that pipeline's first step, on the same branch. A tracker calls it when
+// the issue's pipeline label changes after its job ended, so the issue's new
+// pipeline runs rather than its old one. It returns ErrStillWorking while the
+// ticket is working, waiting or has a run queued.
+func (s *Store) Repipeline(ctx context.Context, ticketID, by, preset string, vars map[string]string, reason string) (Ticket, error) {
+	preset = strings.TrimSpace(preset)
+	if preset == "" {
+		return Ticket{}, errors.New("a pipeline is required")
+	}
+	encoded, err := encodeVars(vars)
+	if err != nil {
+		return Ticket{}, err
+	}
+	body := fmt.Sprintf("Run again on pipeline %s.", preset)
+	if reason = strings.TrimSpace(reason); reason != "" {
+		body = reason
+	}
+	return s.replyAs(ctx, ticketID, by, TouchRerun, []Comment{{Body: body}}, "", &repipe{preset: preset, vars: encoded})
+}
+
+// repipe is the pipeline a rerun moves its ticket onto.
+type repipe struct {
+	preset string
+	vars   string
+}
+
 // RerunFromStep resumes a failed job from fromStep using the checkpoint saved
 // by its latest failed run. It returns ErrNoCheckpoint when the latest run has
 // no saved checkpoint, or ErrStillWorking when a run is still active.
@@ -1870,6 +1897,12 @@ func (s *Store) Reply(ctx context.Context, ticketID, by string, comments []Comme
 // fromStep is non-empty, the next run resumes from the latest failed run's
 // saved checkpoint starting at fromStep.
 func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep string) (Ticket, error) {
+	return s.replyAs(ctx, ticketID, by, kind, comments, fromStep, nil)
+}
+
+// replyAs is reply, moving the ticket onto another pipeline first when move
+// is set.
+func (s *Store) replyAs(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep string, move *repipe) (Ticket, error) {
 	var ticket Ticket
 	err := s.inTx(ctx, func(tx querier) error {
 		var err error
@@ -1899,6 +1932,11 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 		}
 		if active > 0 {
 			return ErrStillWorking
+		}
+		if move != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE tickets SET agent=?,vars=? WHERE id=?`, move.preset, move.vars, ticketID); err != nil {
+				return err
+			}
 		}
 		checkpointRunID := ""
 		if fromStep != "" {

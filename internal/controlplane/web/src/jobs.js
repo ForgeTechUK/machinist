@@ -5,6 +5,8 @@ export const stateLabels = {
   waiting: "Waiting",
   waiting_for_ci: "Waiting for CI",
   needs_you: "Needs you",
+  sent_back: "Sent back",
+  in_merge_queue: "In merge queue",
   done: "Done",
   failed: "Failed",
   cancelled: "Cancelled",
@@ -27,12 +29,18 @@ export function isWaitingForCI(ticket) {
 // jobState maps a ticket to its UI state. A working job is running once a
 // runner holds it, and queued until then. A waiting job is paused at a human
 // approval gate. A pr_ready job waiting on CI checks to auto-merge shows as
-// waiting_for_ci; one waiting on a person shows as needs_you rather than green done.
+// waiting_for_ci. One whose pull request carries merge-queue labels shows where
+// those put it: sent_back or in_merge_queue. Only one held for a person, or with
+// no labels to go by, shows as needs_you rather than green done.
 export function jobState(ticket, running = false) {
   switch (ticket?.state) {
     case "working": return running ? "running" : "queued";
     case "waiting": return "waiting";
-    case "pr_ready": return isWaitingForCI(ticket) ? "waiting_for_ci" : "needs_you";
+    case "pr_ready": {
+      if (isWaitingForCI(ticket)) return "waiting_for_ci";
+      const column = prColumn(ticket);
+      return column === "merge_queue" ? "in_merge_queue" : column;
+    }
     case "done": return "done";
     case "cancelled": return "cancelled";
     default: return "failed";
@@ -40,7 +48,7 @@ export function jobState(ticket, running = false) {
 }
 
 export function isFinished(state) {
-  return ["needs_you", "done", "failed", "cancelled"].includes(state);
+  return ["needs_you", "sent_back", "in_merge_queue", "done", "failed", "cancelled"].includes(state);
 }
 
 const prStateLabels = { open: "Open", merged: "Merged", closed: "Closed" };
@@ -111,13 +119,15 @@ export const boardColumns = [
 ];
 
 // prColumn says where a finished job's pull request stands, from the labels a
-// merge queue puts on it: held for a person (needs-<name>), sent back red
-// (queue:failed or queue:conflict), or in the queue (any other queue: label).
-// A pull request with none of them needs someone to look at it.
+// merge queue puts on it: sent back red (queue:failed or queue:conflict), held
+// for a person (needs-<name>), or in the queue (any other queue: label). Red
+// comes first: the factory fixes it before anyone's ok can count. A needs-
+// label that the person's <name>-ok label answers holds nothing. A pull
+// request with none of them needs someone to look at it.
 export function prColumn(ticket) {
   const labels = Array.isArray(ticket?.pr_labels) ? ticket.pr_labels : [];
-  if (labels.some(name => /^needs-/.test(name))) return "needs_you";
   if (labels.some(name => name === "queue:failed" || name === "queue:conflict")) return "sent_back";
+  if (labels.some(name => /^needs-./.test(name) && !labels.includes(`${name.slice("needs-".length)}-ok`))) return "needs_you";
   if (labels.some(name => name.startsWith("queue:"))) return "merge_queue";
   return "needs_you";
 }
@@ -153,7 +163,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
         // A gate with a pull request (waiting on the merge queue's batch,
         // say) goes where its labels put it; one without needs a person.
         ? (ticket.pr_number ? prColumn(ticket) : "needs_you")
-        : state === "needs_you"
+        : state === "needs_you" || state === "sent_back" || state === "in_merge_queue"
         ? prColumn(ticket)
         : state === "queued" || state === "running"
           ? state

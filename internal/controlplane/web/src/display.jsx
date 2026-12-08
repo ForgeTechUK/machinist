@@ -9,6 +9,8 @@ const glyphs = {
   waiting: [CirclePause, "pill-warning"],
   waiting_for_ci: [LoaderCircle, "pill-info"],
   needs_you: [CircleAlert, "pill-warning"],
+  sent_back: [CircleAlert, "pill-danger"],
+  in_merge_queue: [Clock3, "pill-info"],
   done: [Check, "pill-success"],
   failed: [X, "pill-danger"],
   cancelled: [Ban, ""],

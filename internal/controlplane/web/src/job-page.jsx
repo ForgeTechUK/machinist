@@ -739,7 +739,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
     .sort(([a], [b]) => a.localeCompare(b));
   const state = jobState(ticket, runs.some(run => run.status === "running"));
   const finished = isFinished(state);
-  const canCancel = !finished || state === "needs_you";
+  const canCancel = !finished || ["needs_you", "sent_back", "in_merge_queue"].includes(state);
   const pr = prLink(ticket);
   const original = sourceLink(ticket);
   const prompt = entries.find(entry => entry.kind === "request")?.body || "";

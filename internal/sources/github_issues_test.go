@@ -1198,3 +1198,71 @@ func TestGitHubIssuesPipelineLabelValidationErrorsAndDedup(t *testing.T) {
 		t.Fatalf("tickets after fixing #201 = %+v, want #201 with spec-and-build", listed)
 	}
 }
+
+// A pipeline: label changed after an issue's job ended moves that job onto the
+// new pipeline and runs it again; a running job and an unlabelled issue keep
+// theirs.
+func TestGitHubIssuesRelabelSwitchesEndedJobPipeline(t *testing.T) {
+	p := newGHPolling(t, "owner/repo")
+	presets := map[string]factory.Preset{
+		"forge": {Name: "forge"},
+		"docs":  {Name: "docs"},
+	}
+	p.poller.Intake.Update("forge", []string{"owner/repo"}, func(name string) (factory.Preset, bool) {
+		preset, ok := presets[name]
+		return preset, ok
+	})
+	p.poller.Rules.Preset = "forge"
+	p.poll(t)
+	p.now = p.now.Add(time.Minute)
+	failed := p.fake.addIssue("owner/repo", 201, "Docs ticket", "Write the guide", "machinist", "alice", p.now)
+	running := p.fake.addIssue("owner/repo", 202, "Busy ticket", "Still going", "machinist", "alice", p.now.Add(time.Second))
+	p.poll(t)
+	byTitle := func() map[string]tickets.Ticket {
+		out := map[string]tickets.Ticket{}
+		for _, tk := range p.tickets(t) {
+			out[tk.Title] = tk
+		}
+		return out
+	}
+	jobs := byTitle()
+	if jobs["Docs ticket"].Agent != "forge" || jobs["Busy ticket"].Agent != "forge" {
+		t.Fatalf("jobs = %+v, want both on forge", jobs)
+	}
+	if _, _, err := p.store.Apply(t.Context(), jobs["Docs ticket"].ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed, Message: "red found nothing to test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Relabelling with no pipeline change does nothing.
+	p.now = p.now.Add(time.Minute)
+	failed.updatedAt = p.now
+	failed.labels = append(failed.labels, "kind:docs")
+	p.poll(t)
+	if got := p.state(t, jobs["Docs ticket"].ID); got != tickets.StateFailed {
+		t.Fatalf("unrelated label: state = %q, want failed", got)
+	}
+
+	p.now = p.now.Add(time.Minute)
+	failed.updatedAt = p.now
+	failed.labels = append(failed.labels, "pipeline:docs")
+	running.updatedAt = p.now
+	running.labels = append(running.labels, "pipeline:docs")
+	p.poll(t)
+	jobs = byTitle()
+	if tk := jobs["Docs ticket"]; tk.Agent != "docs" || tk.State != tickets.StateWorking {
+		t.Fatalf("relabelled failed job = %+v, want working on docs", tk)
+	}
+	if tk := jobs["Busy ticket"]; tk.Agent != "forge" || tk.State != tickets.StateWorking {
+		t.Fatalf("running job = %+v, want left on forge", tk)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %d, want the same 2 (one issue, one job)", len(jobs))
+	}
+
+	// Polling again does not run it twice.
+	p.now = p.now.Add(time.Minute)
+	p.poll(t)
+	if got := byTitle()["Docs ticket"].Agent; got != "docs" {
+		t.Fatalf("second poll: agent = %q", got)
+	}
+}
