@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { batchItems, batchLine, canOK, queueSummary, took } from "./merge-queue.js";
+import { batchItems, batchLine, canOK, historyStatus, queueSummary, took } from "./merge-queue.js";
 
 describe("merge queue page", () => {
   it("says what is in CI", () => {
@@ -24,5 +24,12 @@ describe("merge queue page", () => {
   });
   it("sums up the queue", () => {
     assert.equal(queueSummary({ next: [{}], held: [{}, {}], history: [{ outcome: "merged" }, { outcome: "red" }] }), "1 waiting, 2 held back, 1 of the last 2 batches merged");
+  });
+  it("shows an ended batch's pull requests as cards, saying how it ended", () => {
+    const ended = { n: 9, pr: 90, prs: [1, 3], outcome: "merged", items: [{ n: 1, title: "a" }, { n: 3, title: "b" }] };
+    assert.deepEqual(batchItems(ended).map(i => i.title), ["a", "b"]);
+    assert.deepEqual(batchItems({ n: 8, pr: 80, prs: [5], outcome: "red" }), [{ n: 5, title: "" }]);
+    assert.equal(historyStatus({ n: 9, outcome: "merged" }), "Merged");
+    assert.equal(historyStatus({ n: 8, outcome: "red, split" }), "In batch 8: red, split");
   });
 });
