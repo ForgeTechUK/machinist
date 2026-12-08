@@ -95,6 +95,42 @@ func MergeOverride(baseHarness, baseModel, overHarness, overModel string) (strin
 	return h, m
 }
 
+// ExcludeEnv names harnesses, comma-separated, that no agent may run on in
+// this step: they are dropped from the agent's choices, and its first
+// remaining choice becomes its harness.
+const ExcludeEnv = "MACHINIST_EXCLUDE_HARNESS"
+
+// Exclude returns a copy of the agent without the named harnesses among its
+// choices. It fails when nothing is left.
+func (a Agent) Exclude(names []string) (Agent, error) {
+	skip := map[string]bool{}
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			skip[name] = true
+		}
+	}
+	if len(skip) == 0 {
+		return a, nil
+	}
+	choices := make([]Choice, 0, len(a.Fallbacks)+1)
+	if !skip[a.Harness] {
+		choices = append(choices, Choice{Harness: a.Harness, Model: a.Model})
+	}
+	for _, choice := range a.Fallbacks {
+		if !skip[choice.Harness] {
+			choices = append(choices, choice)
+		}
+	}
+	if len(choices) == 0 {
+		return Agent{}, fmt.Errorf("agent %s has no harness left once %s are excluded", a.Name, strings.Join(names, ", "))
+	}
+	if choices[0].Harness != a.Harness {
+		a.Program = ""
+	}
+	a.Harness, a.Model, a.Fallbacks = choices[0].Harness, choices[0].Model, choices[1:]
+	return a, nil
+}
+
 // Override returns a copy of the agent with harness and/or model replaced.
 // When harnessName is non-empty it must name a known harness; switching to a
 // different harness clears the agent file's model and custom command unless

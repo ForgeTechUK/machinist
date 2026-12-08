@@ -203,6 +203,27 @@ func addUsage(path string, usage Usage) {
 	writeUsage(path, earlier)
 }
 
+// AgentLogFile, in the control directory, lists every agent the job started,
+// one JSON object a line, across its steps.
+const AgentLogFile = "agents.jsonl"
+
+// LogAgent appends the agent about to run to the job's agent log.
+func LogAgent(path string, agent protocol.Agent) error {
+	line, err := json.Marshal(agent)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(append(line, '\n')); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
 // RecordAgent adds the agent about to run to the step's usage file, before it
 // starts, so a step shows what ran it even when the agent fails or reports no
 // usage. A step that runs two agents lists both.

@@ -101,6 +101,11 @@ var CheckpointControlFiles = []string{
 	"addressed.json",
 	"coverage.json",
 	"apply.json",
+	// lane.json: the job's lane (the factory's Claude-only lane for Qwen's
+	// never tier); agents.jsonl: every agent the job ran and its harness,
+	// which publish reads to show no excluded harness worked on the job.
+	"lane.json",
+	"agents.jsonl",
 	// Files over MaxControlFileBytes are left out, so a long log is not.
 	"lint.log",
 }

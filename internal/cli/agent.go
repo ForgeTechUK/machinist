@@ -22,7 +22,8 @@ func newAgentCommand(options *commandOptions) *cobra.Command {
 		Short: "Run one of the factory's agents inside a step",
 		Long: "Run the agent in $MACHINIST_DIR/agents/<name>.md on the job's prompt. Its system prompt is where it is working, " +
 			"then prompts/rules.md if there is one, then the agent file's prompt. MACHINIST_HARNESS and MACHINIST_MODEL, when set, " +
-			"override the harness and model from the agent file. Progress prints as readable lines, " +
+			"override the harness and model from the agent file; MACHINIST_EXCLUDE_HARNESS drops harnesses from its choices. " +
+			"Each agent that starts is appended to $MACHINIST_DIR/agents.jsonl. Progress prints as readable lines, " +
 			"and the tokens and cost the agent reports are recorded. It exits with the agent's exit code.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -48,7 +49,11 @@ func newAgentCommand(options *commandOptions) *cobra.Command {
 					return fmt.Errorf("agent %s: %w", args[0], err)
 				}
 				argv, stdin := chosen.Command(system, task)
-				harness.RecordAgent(usagePath, protocol.Agent{Name: chosen.Name, Harness: chosen.Harness, Model: chosen.Model})
+				ran := protocol.Agent{Name: chosen.Name, Harness: chosen.Harness, Model: chosen.Model}
+				harness.RecordAgent(usagePath, ran)
+				if err := harness.LogAgent(filepath.Join(control, harness.AgentLogFile), ran); err != nil {
+					return fmt.Errorf("agent %s: %w", chosen.Name, err)
+				}
 				fmt.Fprintln(options.stdout, harness.AgentStartLine(chosen))
 				tail := &harness.Tail{}
 				code, err := harness.RunTail(command.Context(), chosen.Format(), argv, strings.NewReader(stdin), options.stdout, options.stderr, usagePath, tail)
@@ -87,9 +92,18 @@ func agentTurn(control, name string) (system, task string, agent harness.Agent, 
 	if err != nil {
 		return "", "", harness.Agent{}, fmt.Errorf("agents/%s.md: %w", name, err)
 	}
+	excluded := strings.Split(os.Getenv(harness.ExcludeEnv), ",")
+	agent, err = agent.Exclude(excluded)
+	if err != nil {
+		return "", "", harness.Agent{}, fmt.Errorf("%s: %w", harness.ExcludeEnv, err)
+	}
 	agent, err = agent.Override(strings.TrimSpace(os.Getenv("MACHINIST_HARNESS")), strings.TrimSpace(os.Getenv("MACHINIST_MODEL")))
 	if err != nil {
 		return "", "", harness.Agent{}, fmt.Errorf("MACHINIST_HARNESS: %w", err)
+	}
+	// A step that names an excluded harness may not run it either.
+	if again, err := agent.Exclude(excluded); err != nil || again.Harness != agent.Harness {
+		return "", "", harness.Agent{}, fmt.Errorf("%s: MACHINIST_HARNESS %s is excluded", harness.ExcludeEnv, agent.Harness)
 	}
 	header := fmt.Sprintf("You are working in a clone of %s on branch %s.",
 		os.Getenv("MACHINIST_REPO"), os.Getenv("MACHINIST_BRANCH"))

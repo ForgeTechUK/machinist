@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -289,5 +290,38 @@ func TestAgentOverrideAndMergeOverride(t *testing.T) {
 		if h != test.wantH || m != test.wantM {
 			t.Errorf("MergeOverride(%q, %q, %q, %q) = (%q, %q), want (%q, %q)", test.baseH, test.baseM, test.overH, test.overM, h, m, test.wantH, test.wantM)
 		}
+	}
+}
+
+func TestAgentExcludeDropsHarnessesFromItsChoices(t *testing.T) {
+	agent := Agent{Name: "revise", Harness: "pi", Model: "forgestruck-default", Program: "/opt/pi",
+		Fallbacks: []Choice{{Harness: "agy", Model: "gemini-4-neon-medium"}, {Harness: "claude", Model: "claude-sonnet-5-5"}}}
+	got, err := agent.Exclude([]string{"pi", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Harness != "agy" || got.Model != "gemini-4-neon-medium" || got.Program != "" ||
+		!reflect.DeepEqual(got.Fallbacks, []Choice{{Harness: "claude", Model: "claude-sonnet-5-5"}}) {
+		t.Fatalf("Exclude(pi) = %+v", got)
+	}
+	if same, _ := agent.Exclude([]string{""}); !reflect.DeepEqual(same, agent) {
+		t.Fatalf("Exclude() changed the agent: %+v", same)
+	}
+	if _, err := agent.Exclude([]string{"pi", "agy", "claude"}); err == nil {
+		t.Fatal("Exclude of every choice passed")
+	}
+}
+
+func TestLogAgentAppendsOneLineEachAcrossSteps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), AgentLogFile)
+	for _, agent := range []protocol.Agent{{Name: "architecture", Harness: "claude", Model: "opus"}, {Name: "revise", Harness: "agy"}} {
+		if err := LogAgent(path, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	want := "{\"name\":\"architecture\",\"harness\":\"claude\",\"model\":\"opus\"}\n{\"name\":\"revise\",\"harness\":\"agy\"}\n"
+	if string(data) != want {
+		t.Fatalf("agents.jsonl = %q", data)
 	}
 }
