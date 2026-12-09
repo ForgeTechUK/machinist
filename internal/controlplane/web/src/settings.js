@@ -159,6 +159,30 @@ export function factoryUpdateLine(updates = []) {
     : `${updates.length} factory files are out of date.`;
 }
 
+// factoryUpdateState reads Settings → Pipelines' "Update factory" panel
+// (GET /api/v1/factory/update): whether an update is waiting or running, and
+// one line on the last one. Null when no updater is set up.
+export function factoryUpdateState(view) {
+  if (!view?.configured) return null;
+  const short = sha => (sha || "").slice(0, 7);
+  const status = view.status;
+  if (view.pending) {
+    const who = view.pending.requested_by ? ` by ${view.pending.requested_by}` : "";
+    return { busy: true, tone: "busy", line: `Update requested${who}. Waiting for the updater…` };
+  }
+  if (status?.state === "running") return { busy: true, tone: "busy", line: "Updating the factory from main…" };
+  if (status?.state === "failed") {
+    return { busy: false, tone: "failed", line: `The last update failed${status.message ? `: ${status.message}` : "."}` };
+  }
+  if (status?.state === "done") {
+    const changed = status.changed?.length || 0;
+    if (!changed) return { busy: false, tone: "done", line: `Up to date with main at ${short(status.sha)}.` };
+    const from = status.previous_sha ? `${short(status.previous_sha)} → ` : "";
+    return { busy: false, tone: "done", line: `Updated ${from}${short(status.sha)}: ${changed} ${changed === 1 ? "file" : "files"} changed.` };
+  }
+  return { busy: false, tone: "idle", line: "No update has run from here yet." };
+}
+
 // stepKind classifies a pipeline step as a gate, a downstream trigger, a direct
 // agent step, a shell script that invokes agents, or a pure shell step.
 export function stepKind(step) {

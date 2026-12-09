@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentFrontMatter, agentOverridden, checkLink, dayLabel, durationShort, factoryUpdateLine, githubLine, githubWarnings, groupAgents, pollLabel, roleLabel, scopeLabel, settingsPages, sortedEntries, stepKind, stepKindLabel, stepNodePreview, stepShellPreview, tokenKind, tokenKinds, tokenLine, tokenPrefixLabel, validateTokenName } from "./settings.js";
+import { agentFrontMatter, agentOverridden, checkLink, dayLabel, durationShort, factoryUpdateLine, factoryUpdateState, githubLine, githubWarnings, groupAgents, pollLabel, roleLabel, scopeLabel, settingsPages, sortedEntries, stepKind, stepKindLabel, stepNodePreview, stepShellPreview, tokenKind, tokenKinds, tokenLine, tokenPrefixLabel, validateTokenName } from "./settings.js";
 
 test("the side nav lists one page per topic, overview first", () => {
   assert.deepEqual(settingsPages.map(([page]) => page), ["overview", "projects", "github", "linear", "tokens", "team", "pipelines", "account"]);
@@ -157,4 +157,16 @@ test("groupAgents separates reusable roles, collapses identical prompts, groups 
   assert.equal(disjoint.hasShared, false);
   assert.deepEqual(disjoint.primary, []);
   assert.deepEqual(disjoint.pipelineGroups.map(entry => entry.pipeline), ["coding", "spec"]);
+});
+
+test("the factory update panel says what the updater is doing and what it did", () => {
+  assert.equal(factoryUpdateState({ configured: false }), null);
+  assert.deepEqual(factoryUpdateState({ configured: true }), { busy: false, tone: "idle", line: "No update has run from here yet." });
+  assert.equal(factoryUpdateState({ configured: true, pending: { requested_by: "martyn" } }).line, "Update requested by martyn. Waiting for the updater…");
+  assert.equal(factoryUpdateState({ configured: true, status: { state: "running" } }).busy, true);
+  assert.equal(factoryUpdateState({ configured: true, status: { state: "done", sha: "eb0e50bdae65", changed: [] } }).line, "Up to date with main at eb0e50b.");
+  assert.equal(factoryUpdateState({ configured: true, status: { state: "done", sha: "eb0e50bdae65", previous_sha: "fad7637aa", changed: ["factory/a", "factory/b"] } }).line, "Updated fad7637 → eb0e50b: 2 files changed.");
+  const failed = factoryUpdateState({ configured: true, status: { state: "failed", message: "reload failed; restored fad7637" } });
+  assert.deepEqual(failed, { busy: false, tone: "failed", line: "The last update failed: reload failed; restored fad7637" });
+  assert.equal(factoryUpdateState({ configured: true, pending: {}, status: { state: "done" } }).busy, true, "a waiting request wins over the last result");
 });
