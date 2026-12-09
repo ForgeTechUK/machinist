@@ -106,11 +106,16 @@ func RedactDatabaseURL(dsn string) string {
 }
 
 type Server struct {
-	Listen                  string `yaml:"listen"`
-	PublicURL               string `yaml:"public_url"`
-	TrustedProxyHops        int    `yaml:"trusted_proxy_hops"`
-	Database                string `yaml:"database"`
-	Factory                 string `yaml:"factory"`
+	Listen           string `yaml:"listen"`
+	PublicURL        string `yaml:"public_url"`
+	TrustedProxyHops int    `yaml:"trusted_proxy_hops"`
+	Database         string `yaml:"database"`
+	Factory          string `yaml:"factory"`
+	// FactoryUpdate is a spool directory shared with a privileged updater.
+	// When set, Settings → Pipelines offers "Update factory": the control
+	// plane drops request.json there and shows the updater's status.json.
+	// Machinist never writes the factory files itself.
+	FactoryUpdate           string `yaml:"factory_update"`
 	DefaultPipeline         string `yaml:"default_pipeline"`
 	DefaultPreset           string `yaml:"default_preset"`
 	RunTimeout              string `yaml:"run_timeout"`
@@ -629,7 +634,7 @@ func applyServerDefaults(server Server, getenv func(string) string) (Server, err
 		server.Factory = defaultFactoryDir
 	}
 	var err error
-	for _, path := range []*string{&server.Database, &server.Factory, &server.TLSCert, &server.TLSKey} {
+	for _, path := range []*string{&server.Database, &server.Factory, &server.FactoryUpdate, &server.TLSCert, &server.TLSKey} {
 		if *path == "" {
 			continue
 		}

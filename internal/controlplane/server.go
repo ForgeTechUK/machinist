@@ -652,6 +652,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/automations/{name}", s.requireScope(tickets.ScopeRun, s.deleteAutomation))
 	mux.HandleFunc("POST /api/v1/automations/{name}/run", s.requireScope(tickets.ScopeRun, s.runAutomation))
 	mux.HandleFunc("POST /api/v1/reload", s.requireToken(s.reload))
+	mux.HandleFunc("GET /api/v1/factory/update", s.requireToken(s.getFactoryUpdate))
+	mux.HandleFunc("POST /api/v1/factory/update", s.requireToken(s.requestFactoryUpdate))
 	mux.Handle("/", http.FileServer(http.FS(mustSub(webAssets, "web/dist"))))
 	var handler http.Handler = s.csrfMiddleware(mux)
 	cfg := s.state().config

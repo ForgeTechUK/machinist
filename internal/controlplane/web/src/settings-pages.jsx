@@ -11,7 +11,7 @@ import { agentSummary, harnessLabel } from "./agents.js";
 import { relativeTime } from "./display.jsx";
 import { HarnessMark } from "./harness-mark.jsx";
 import { pipelineInputs } from "./new-job.js";
-import { agentFrontMatter, agentOverridden, dayLabel, durationShort, factoryUpdateLine, githubLine, groupAgents, pollLabel, roleLabel, scopeLabel, sortedEntries, stepKind, stepKindLabel, stepNodePreview, tokenKind, tokenKinds, tokenLine, tokenPrefixLabel, validateTokenName } from "./settings.js";
+import { agentFrontMatter, agentOverridden, dayLabel, durationShort, factoryUpdateLine, factoryUpdateState, githubLine, groupAgents, pollLabel, roleLabel, scopeLabel, sortedEntries, stepKind, stepKindLabel, stepNodePreview, tokenKind, tokenKinds, tokenLine, tokenPrefixLabel, validateTokenName } from "./settings.js";
 import { sentence, SettingsHead } from "./setup-page.jsx";
 
 // resourceCache keeps the last loaded response per API key so switching
@@ -861,6 +861,85 @@ function AgentGroupRow({ group, fileAgentsByName }) {
   </li>;
 }
 
+const factoryUpdatePollMillis = 3000;
+
+// FactoryUpdatePanel is "Update factory": it asks the privileged updater
+// (server.factory_update) to install the factory from main and reload, then
+// shows how it went. It polls only while an update is waiting or running.
+function FactoryUpdatePanel({ onSignedOut, onUpdated }) {
+  const [view, setView] = useState(null);
+  const [error, setError] = useState("");
+  const [asking, setAsking] = useState(false);
+  const wasBusy = useRef(false);
+  const load = useCallback(async () => {
+    try {
+      setView(await api("/api/v1/factory/update"));
+      setError("");
+    } catch (failure) {
+      if (failure instanceof SignedOutError) return onSignedOut?.();
+      setError(failure.message);
+    }
+  }, [onSignedOut]);
+  useEffect(() => { load(); }, [load]);
+  const state = factoryUpdateState(view);
+  const busy = Boolean(state?.busy);
+  useEffect(() => {
+    if (!busy) {
+      if (wasBusy.current) onUpdated?.();
+      wasBusy.current = false;
+      return undefined;
+    }
+    wasBusy.current = true;
+    const timer = window.setInterval(load, factoryUpdatePollMillis);
+    return () => window.clearInterval(timer);
+  }, [busy, load, onUpdated]);
+  if (!state) return null;
+
+  async function requestUpdate() {
+    setAsking(true);
+    try {
+      setView(await api("/api/v1/factory/update", { method: "POST" }));
+      setError("");
+    } catch (failure) {
+      if (failure instanceof SignedOutError) return onSignedOut?.();
+      setError(failure.message);
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  const status = view.status;
+  const finished = !busy && status && (status.state === "done" || status.state === "failed");
+  return <section className="settings-section" aria-labelledby="factory-update-title">
+    <h2 id="factory-update-title" className="chart-title">Factory</h2>
+    <div className={cn("factory-update", `factory-update-${state.tone}`)}>
+      <div className="settings-row">
+        <div className="settings-row-main" role="status" aria-live="polite">
+          {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            : state.tone === "failed" ? <CircleAlert className="size-4" aria-hidden="true" />
+              : state.tone === "done" ? <Check className="size-4" aria-hidden="true" />
+                : <GitFork className="size-4" aria-hidden="true" />}
+          <span>{state.line}</span>
+          {finished && status.finished_at && <span className="ticket-meta">{relativeTime(status.finished_at)}</span>}
+        </div>
+        <Button size="sm" variant="outline" onClick={requestUpdate} disabled={busy || asking} aria-busy={asking || undefined}>
+          <RefreshCw className={cn("size-4", (busy || asking) && "animate-spin")} aria-hidden="true" />
+          Update factory
+        </Button>
+        <p className="ticket-meta">Installs the factory from main (a GitHub-verified commit only), then reloads. A reload that fails puts the previous factory back.</p>
+      </div>
+      {finished && (status.changed?.length > 0 || status.reload) && <details className="factory-update-details">
+        <summary>Details</summary>
+        {status.changed?.length > 0 && <ul className="factory-warning-files">
+          {status.changed.map(path => <li key={path}><code>{path}</code></li>)}
+        </ul>}
+        {status.reload && <pre className="factory-update-reload">{status.reload}</pre>}
+      </details>}
+    </div>
+    {(error || view.error) && <p className="form-error" role="alert">{error || view.error}</p>}
+  </section>;
+}
+
 export function PipelinesPage({ onSignedOut }) {
   const { data, error, refreshing, retrying, retry } = useResource(["/api/v1/pipelines", "/api/v1/agents"], onSignedOut);
   const [pipelinesRes, agents] = data || [];
@@ -881,7 +960,7 @@ export function PipelinesPage({ onSignedOut }) {
       loading={loading}
       refreshing={Boolean(data && refreshing)}
     />
-    <p className="page-note">These come from <code>factory/pipelines/</code> and <code>factory/agents/</code>. Click any step or agent to inspect its script, front matter, or prompt. Change them in git and run <code>machinist reload</code>.</p>
+    <p className="page-note">These come from <code>factory/pipelines/</code> and <code>factory/agents/</code>. Click any step or agent to inspect its script, front matter, or prompt. Change them in git, then update the factory below or run <code>machinist reload</code>.</p>
     {updates.length > 0 && <div className="page-warning factory-warning" role="status">
       <p><strong>{factoryUpdateLine(updates)}</strong> Run <code>machinist factory upgrade</code>, then <code>machinist reload</code>.</p>
       <ul className="factory-warning-files">
@@ -893,6 +972,7 @@ export function PipelinesPage({ onSignedOut }) {
       </ul>
     </div>}
     {error && <ErrorBanner message={error} onRetry={retry} retrying={retrying} />}
+    <FactoryUpdatePanel onSignedOut={onSignedOut} onUpdated={retry} />
     {loading && <PipelinesSkeleton />}
     {data && <>
       <section className="settings-section" aria-labelledby="pipelines-title">

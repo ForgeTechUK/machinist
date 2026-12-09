@@ -44,6 +44,7 @@ server:
   # public_url: https://machinist.example.com
   database: .machinist/tickets.db
   factory: factory
+  # factory_update: /var/lib/machinist/factory-update
   default_pipeline: default
   run_timeout: 60m
   # retention_days: 30
@@ -79,6 +80,7 @@ github:
 | `trusted_proxy_hops` | Number of reverse proxies in front of the control plane (`0` to `10`, default `0`). Set `1` on Cloud Run, or `2` behind an HTTPS Load Balancer |
 | `database` | SQLite file path (default `.machinist/tickets.db`) or a PostgreSQL URL (`postgres://` or `postgresql://`). Overridden by the `DATABASE_URL` environment variable. Back this up |
 | `factory` | The factory directory |
+| `factory_update` | Optional spool directory shared with a privileged factory updater. When set, Settings → Pipelines shows **Update factory**. See [Updating the factory from the UI](#updating-the-factory-from-the-ui) |
 | `default_pipeline` | The pipeline a job uses when it names none (legacy alias: `default_preset`). Cannot declare required [pipeline inputs](factory.md#pipeline-inputs) (inputs with no `default:`) |
 | `run_timeout` | The deadline for one run, when its pipeline sets none |
 | `retention_days` | Days to keep finished run activity events, saved patches, and progress rows for inactive tickets (`1` to `3650`, default `30`). Pruned hourly on the control plane leader while preserving tickets, runs, stages, and active jobs (`working`, `waiting`, `pr_ready`) |
@@ -140,6 +142,27 @@ Environment variables read by the control plane process (`DATABASE_URL`, `GH_TOK
 `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `MACHINIST_BOOTSTRAP_ADMIN`,
 `NOTIFY_WEBHOOK_URL`, `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_API_TOKEN`) also
 need a restart when changed.
+
+### Updating the factory from the UI
+
+When the factory directory lives in git and is installed by something with more rights than
+the control plane (root, a deploy user), `server.factory_update` lets an admin start that
+install from Settings → Pipelines. The control plane never writes the factory itself: it
+only drops a request in the spool directory and shows what the updater reports.
+
+- **The request.** `POST /api/v1/factory/update` (full operator token) writes
+  `request.json` atomically: `{"ref": "main", "requested_by": "...", "requested_at": "<RFC 3339>"}`.
+  It answers `409` while a request is waiting or the last status is `running`.
+- **The updater** (yours; for example a systemd `.path` unit on `request.json`) takes the
+  request, installs the factory, runs `machinist reload`, and puts the previous factory back
+  if the reload fails.
+- **The status.** The updater writes `status.json`, atomically:
+  `{"state": "running" | "done" | "failed", "sha", "previous_sha", "changed": [paths], "message", "reload", "requested_by", "started_at", "finished_at"}`.
+  `GET /api/v1/factory/update` returns `{configured, pending, status, error}`, and the page
+  shows it, polling while an update is waiting or running.
+
+The spool must be writable by the control plane's user and readable by the updater; nothing
+in it is a secret.
 
 ### Merge gate, observe mode and per-repository policy
 
