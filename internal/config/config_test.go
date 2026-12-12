@@ -593,3 +593,59 @@ github_issues:
 		}
 	}
 }
+
+func TestLoadConfigReadsReports(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "config.yaml")
+	writeTestFile(t, path, `server:
+  reports:
+    - name: build-map
+      title: Build map
+      command: [python3, -I, reports/buildmap/buildmap.py, run]
+      repository: acme/app
+      every: 20m
+      after_merge: true
+      dir: reports/build-map
+    - name: plain
+      command: [./plain.sh]
+      dir: /var/lib/plain
+`)
+	loaded, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := loaded.Server.Reports
+	if len(reports) != 2 {
+		t.Fatalf("reports = %+v", reports)
+	}
+	if got := reports[0]; got.Title != "Build map" || got.Interval() != 20*time.Minute || got.Deadline() != defaultReportTimeout || got.Dir != filepath.Join(directory, "reports/build-map") || got.Repository != "acme/app" || !got.AfterMerge {
+		t.Fatalf("build-map = %+v", got)
+	}
+	if got := reports[1]; got.Title != "plain" || got.Interval() != defaultReportEvery || got.Dir != "/var/lib/plain" {
+		t.Fatalf("plain = %+v", got)
+	}
+}
+
+func TestLoadConfigRejectsBadReports(t *testing.T) {
+	for _, test := range []struct{ body, want string }{
+		{"server:\n  reports:\n    - name: Build Map\n      command: [x]\n      dir: d\n", "name must be"},
+		{"server:\n  reports:\n    - name: a\n      dir: d\n", "command is required"},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n", "dir is required"},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      every: 10s\n", "at least"},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      timeout: soon\n", "timeout"},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n    - name: a\n      command: [y]\n      dir: e\n", "named twice"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		writeTestFile(t, path, test.body)
+		if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("%q: error = %v, want %q", test.body, err, test.want)
+		}
+	}
+}
+
+func TestNewReportForTestMatchesLoadConfig(t *testing.T) {
+	got, err := NewReportForTest(Report{Name: "a", Command: []string{"x"}, Dir: "/tmp/a", Every: "2m"})
+	if err != nil || got.Interval() != 2*time.Minute || got.Deadline() != defaultReportTimeout {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}

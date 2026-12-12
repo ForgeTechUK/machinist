@@ -1159,3 +1159,8 @@ body { font-size: 14px; letter-spacing: 0; font-feature-settings: normal; }
 
 /* Settings pages use the wider screen (Martyn, 7 Dec). */
 .settings-body { max-width: 1500px; }
+
+/* A report (server.reports) fills the page under its head: its own page,
+   framed, with its own scroll. */
+.report-page { min-height: 100vh; padding-bottom: 24px; }
+.report-frame { flex: 1; width: 100%; min-height: 70vh; border: 1px solid var(--border); background: var(--background); }

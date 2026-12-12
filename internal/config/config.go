@@ -115,12 +115,15 @@ type Server struct {
 	// When set, Settings → Pipelines offers "Update factory": the control
 	// plane drops request.json there and shows the updater's status.json.
 	// Machinist never writes the factory files itself.
-	FactoryUpdate           string `yaml:"factory_update"`
-	DefaultPipeline         string `yaml:"default_pipeline"`
-	DefaultPreset           string `yaml:"default_preset"`
-	RunTimeout              string `yaml:"run_timeout"`
-	RetentionDays           *int   `yaml:"retention_days"`
-	CheckpointRetentionDays *int   `yaml:"checkpoint_retention_days"`
+	FactoryUpdate string `yaml:"factory_update"`
+	// Reports are pages the control plane builds on a timer by running a
+	// command from the factory directory, and shows in the web UI.
+	Reports                 []Report `yaml:"reports"`
+	DefaultPipeline         string   `yaml:"default_pipeline"`
+	DefaultPreset           string   `yaml:"default_preset"`
+	RunTimeout              string   `yaml:"run_timeout"`
+	RetentionDays           *int     `yaml:"retention_days"`
+	CheckpointRetentionDays *int     `yaml:"checkpoint_retention_days"`
 	// QuietAutomations are automations whose done jobs are deleted once they
 	// have been done for QuietAfter (default 20m), so a frequent automation
 	// does not fill the jobs board. Failed and cancelled jobs stay, and so
@@ -132,6 +135,92 @@ type Server struct {
 	runTimeout       time.Duration
 	quietAfter       time.Duration
 	configDir        string
+}
+
+// Report is one page the control plane keeps up to date: it runs Command
+// in the factory directory every Every, with a GitHub App token for
+// Repository as GITHUB_TOKEN when there is one, and serves what the command
+// wrote to $MACHINIST_REPORT_OUT at /reports/<name>/.
+type Report struct {
+	Name       string   `yaml:"name"`
+	Title      string   `yaml:"title"`
+	Command    []string `yaml:"command"`
+	Repository string   `yaml:"repository"`
+	Every      string   `yaml:"every"`
+	Timeout    string   `yaml:"timeout"`
+	// AfterMerge also rebuilds the report shortly after the merge queue
+	// service (MACHINIST_MERGE_QUEUE_URL) lands a batch, so it shows what
+	// merged without waiting for Every.
+	AfterMerge bool `yaml:"after_merge"`
+	// Dir holds the served page (site/), the command's own state (state/)
+	// and the last run's status. The control plane must be able to write it.
+	Dir     string `yaml:"dir"`
+	every   time.Duration
+	timeout time.Duration
+}
+
+// Interval is how often the report is rebuilt.
+func (r Report) Interval() time.Duration { return r.every }
+
+// Deadline is how long one build may take.
+func (r Report) Deadline() time.Duration { return r.timeout }
+
+const (
+	defaultReportEvery   = 30 * time.Minute
+	defaultReportTimeout = 10 * time.Minute
+	minReportEvery       = time.Minute
+)
+
+var reportName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+func applyReportDefaults(reports []Report, base string) ([]Report, error) {
+	seen := map[string]bool{}
+	out := make([]Report, 0, len(reports))
+	for i, report := range reports {
+		report.Name = strings.TrimSpace(report.Name)
+		if !reportName.MatchString(report.Name) {
+			return nil, fmt.Errorf("server.reports[%d]: name must be lower-case letters, digits and dashes", i)
+		}
+		if seen[report.Name] {
+			return nil, fmt.Errorf("server.reports: %q is named twice", report.Name)
+		}
+		seen[report.Name] = true
+		report.Title = strings.TrimSpace(report.Title)
+		if report.Title == "" {
+			report.Title = report.Name
+		}
+		if len(report.Command) == 0 || strings.TrimSpace(report.Command[0]) == "" {
+			return nil, fmt.Errorf("server.reports %q: command is required", report.Name)
+		}
+		if strings.TrimSpace(report.Dir) == "" {
+			return nil, fmt.Errorf("server.reports %q: dir is required", report.Name)
+		}
+		dir, err := resolveConfigPath(report.Dir, base)
+		if err != nil {
+			return nil, fmt.Errorf("server.reports %q: %w", report.Name, err)
+		}
+		report.Dir = dir
+		report.every = defaultReportEvery
+		if report.Every != "" {
+			if report.every, err = time.ParseDuration(report.Every); err != nil {
+				return nil, fmt.Errorf("server.reports %q: every: %w", report.Name, err)
+			}
+			if report.every < minReportEvery {
+				return nil, fmt.Errorf("server.reports %q: every must be at least %s", report.Name, minReportEvery)
+			}
+		}
+		report.timeout = defaultReportTimeout
+		if report.Timeout != "" {
+			if report.timeout, err = time.ParseDuration(report.Timeout); err != nil {
+				return nil, fmt.Errorf("server.reports %q: timeout: %w", report.Name, err)
+			}
+			if report.timeout <= 0 {
+				return nil, fmt.Errorf("server.reports %q: timeout must be positive", report.Name)
+			}
+		}
+		out = append(out, report)
+	}
+	return out, nil
 }
 
 // EffectiveDefaultPipeline returns the configured default pipeline name,
@@ -646,6 +735,9 @@ func applyServerDefaults(server Server, getenv func(string) string) (Server, err
 			return Server{}, err
 		}
 	}
+	if server.Reports, err = applyReportDefaults(server.Reports, server.configDir); err != nil {
+		return Server{}, err
+	}
 	return server, nil
 }
 
@@ -976,4 +1068,14 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("file exceeds %d bytes", limit)
 	}
 	return body, nil
+}
+
+// NewReportForTest checks and fills in report as LoadConfig would. It is for
+// tests in other packages, which cannot set a report's parsed durations.
+func NewReportForTest(report Report) (Report, error) {
+	reports, err := applyReportDefaults([]Report{report}, "")
+	if err != nil {
+		return Report{}, err
+	}
+	return reports[0], nil
 }
