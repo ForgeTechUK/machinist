@@ -39,6 +39,13 @@ func newAgentCommand(options *commandOptions) *cobra.Command {
 			seatDir := os.Getenv(harness.SeatDirEnv)
 			usagePath := filepath.Join(control, harness.UsageFile)
 			for {
+				// Every choice out of credit for long: park the job rather than
+				// hold the runner, and let the control plane resume this step.
+				if back, out := agent.CreditBack(seatDir); out && back.Sub(time.Now()) > harness.ParkAfter {
+					line := harness.CreditWaitError(agent.Name, back, harness.OutNow(seatDir))
+					fmt.Fprintf(options.stdout, "%s%s; parking the job until then\n", harness.ActionPrefix, line)
+					return &runner.OutcomeError{State: runner.State(line), ExitCode: harness.CreditExitCode}
+				}
 				chosen, seat, err := agent.Choose(command.Context(), seats, seatDir, func(wanted harness.Agent) {
 					fmt.Fprintf(options.stdout, "%sEvery %s seat is taken; waiting for one\n", harness.ActionPrefix, wanted.Harness)
 				}, func(until time.Time) {

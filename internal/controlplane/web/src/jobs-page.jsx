@@ -183,7 +183,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
         {cards.length + issueCards.length
           ? <ul className="board-cards">
-            {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}
+            {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci" || job.state === "waiting_for_credit"} progress={progress.get(job.ticket.id)} now={now} />)}
             {(column.key === "human" ? issueCards.filter(item => !item.claimed) : issueCards).map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked" || column.key === "human"} human={column.key === "human"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
             {column.key === "human" && [["Stale claim?", item => item.claimed && isStale(item)], ["Elsewhere", item => item.claimed && !isStale(item)]].map(([label, match]) => issueCards.some(match) && <React.Fragment key={label}>
               <li className="board-subhead" aria-hidden="true">{label}</li>

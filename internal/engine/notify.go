@@ -102,9 +102,14 @@ func notificationText(ticket tickets.Ticket, ticketURL string) string {
 }
 
 // needsPerson reports whether ticket is now waiting on a person: paused at an
-// approval gate, failed, or pr_ready with no control-plane auto-merge / check
+// approval gate (not a wait for model credit, which clears by itself), failed, or pr_ready with no control-plane auto-merge / check
 // watch still running.
 func needsPerson(ticket tickets.Ticket) bool {
+	if ticket.State == tickets.StateWaiting && ticket.Gate != nil {
+		if _, credit := ticket.Gate.CreditStep(); credit {
+			return false
+		}
+	}
 	return ticket.State == tickets.StateWaiting ||
 		ticket.State == tickets.StateFailed ||
 		(ticket.State == tickets.StatePRReady && ticket.Shipping == "")

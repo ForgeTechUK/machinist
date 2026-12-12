@@ -666,25 +666,13 @@ func (s *Server) approveGate(ctx context.Context, id, by, reason string) (ticket
 	if gateStep == "" {
 		return tickets.Ticket{}, fmt.Errorf("%w: ticket %q has no active gate step", errGateUnresumable, existing.ID)
 	}
-	loaded := s.state().factory
-	if loaded == nil {
-		return tickets.Ticket{}, fmt.Errorf("%w: pipeline %q is no longer in the factory; cancel this job instead", errGateUnresumable, existing.Agent)
+	// Approving a wait for model credit resumes the step that ran out now.
+	var nextStep string
+	if step, credit := existing.Gate.CreditStep(); credit {
+		nextStep = step
+	} else if nextStep, err = s.nextAfterGate(existing, gateStep); err != nil {
+		return tickets.Ticket{}, err
 	}
-	preset, ok := loaded.Preset(existing.Agent)
-	if !ok {
-		return tickets.Ticket{}, fmt.Errorf("%w: pipeline %q is no longer in the factory; cancel this job instead", errGateUnresumable, existing.Agent)
-	}
-	gateIdx := presetStepIndex(preset, gateStep)
-	if gateIdx < 0 {
-		return tickets.Ticket{}, fmt.Errorf("%w: gate step %q is no longer in pipeline %q; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
-	}
-	if preset.Steps[gateIdx].Gate == nil {
-		return tickets.Ticket{}, fmt.Errorf("%w: step %q in pipeline %q is no longer a gate; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
-	}
-	if gateIdx+1 >= len(preset.Steps) {
-		return tickets.Ticket{}, fmt.Errorf("%w: gate step %q has no following step in pipeline %q; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
-	}
-	nextStep := preset.Steps[gateIdx+1].Name
 	ticket, err := s.store.ApproveGate(ctx, id, by, reason, nextStep)
 	if err != nil {
 		return tickets.Ticket{}, err
@@ -693,6 +681,29 @@ func (s *Server) approveGate(ctx context.Context, id, by, reason string) (ticket
 		s.engine.UnpinBefore(ticket.ID, ticket.UpdatedAt)
 	}
 	return ticket, nil
+}
+
+// nextAfterGate is the step a job resumes from once its gate is approved.
+func (s *Server) nextAfterGate(existing tickets.Ticket, gateStep string) (string, error) {
+	loaded := s.state().factory
+	if loaded == nil {
+		return "", fmt.Errorf("%w: pipeline %q is no longer in the factory; cancel this job instead", errGateUnresumable, existing.Agent)
+	}
+	preset, ok := loaded.Preset(existing.Agent)
+	if !ok {
+		return "", fmt.Errorf("%w: pipeline %q is no longer in the factory; cancel this job instead", errGateUnresumable, existing.Agent)
+	}
+	gateIdx := presetStepIndex(preset, gateStep)
+	if gateIdx < 0 {
+		return "", fmt.Errorf("%w: gate step %q is no longer in pipeline %q; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
+	}
+	if preset.Steps[gateIdx].Gate == nil {
+		return "", fmt.Errorf("%w: step %q in pipeline %q is no longer a gate; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
+	}
+	if gateIdx+1 >= len(preset.Steps) {
+		return "", fmt.Errorf("%w: gate step %q has no following step in pipeline %q; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
+	}
+	return preset.Steps[gateIdx+1].Name, nil
 }
 
 func (s *Server) denyGate(ctx context.Context, id, by, reason string) (tickets.Ticket, error) {

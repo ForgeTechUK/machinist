@@ -4,6 +4,7 @@ export const stateLabels = {
   running: "Running",
   waiting: "Waiting",
   waiting_for_ci: "Waiting for CI",
+  waiting_for_credit: "Waiting for credit",
   needs_you: "Needs you",
   sent_back: "Sent back",
   in_merge_queue: "In merge queue",
@@ -26,16 +27,25 @@ export function isWaitingForCI(ticket) {
   }
 }
 
+// creditGateStep is the step a job parked for model credit resumes from, or
+// "" when it isn't parked for credit. Machinist resumes it by itself when
+// credit is due back, so it needs no one.
+export function creditGateStep(ticket) {
+  const step = ticket?.state === "waiting" ? ticket.gate?.step || "" : "";
+  return step.startsWith("credit:") ? step.slice("credit:".length) : "";
+}
+
 // jobState maps a ticket to its UI state. A working job is running once a
 // runner holds it, and queued until then. A waiting job is paused at a human
-// approval gate. A pr_ready job waiting on CI checks to auto-merge shows as
+// approval gate, or waiting_for_credit when parked until model credit is
+// back. A pr_ready job waiting on CI checks to auto-merge shows as
 // waiting_for_ci. One whose pull request carries merge-queue labels shows where
 // those put it: sent_back or in_merge_queue. Only one held for a person, or with
 // no labels to go by, shows as needs_you rather than green done.
 export function jobState(ticket, running = false) {
   switch (ticket?.state) {
     case "working": return running ? "running" : "queued";
-    case "waiting": return "waiting";
+    case "waiting": return creditGateStep(ticket) ? "waiting_for_credit" : "waiting";
     case "pr_ready": {
       if (isWaitingForCI(ticket)) return "waiting_for_ci";
       const column = prColumn(ticket);
@@ -159,6 +169,8 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
     const state = jobState(ticket, running.has(ticket.id));
     const bucket = state === "waiting_for_ci"
       ? "running"
+      : state === "waiting_for_credit"
+      ? "queued"
       : state === "waiting"
         // A gate with a pull request (waiting on the merge queue's batch,
         // say) goes where its labels put it; one without needs a person.
@@ -345,7 +357,7 @@ export function paginationOf({ total = 0, offset = 0, count = 0, pageSize = list
 
 export function matchesQuick(ticket, running, quick) {
   if (!quick) return true;
-  if (quick === "needs_person") return ticket.state === "pr_ready" || ticket.state === "waiting";
+  if (quick === "needs_person") return ticket.state === "pr_ready" || (ticket.state === "waiting" && !creditGateStep(ticket));
   if (quick === "done") return ticket.state === "done" || ticket.state === "pr_ready";
   return jobState(ticket, running) === quick;
 }
