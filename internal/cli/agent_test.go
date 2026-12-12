@@ -367,3 +367,66 @@ func TestAgentRunsTheNextChoiceWhenAHarnessIsOutOfCredit(t *testing.T) {
 		t.Fatal("a plain failure marked a harness out")
 	}
 }
+
+// The factory reads how an agent ended from MACHINIST_AGENT_RESULT, not from
+// its stderr: done, failed with its exit code, or parked until credit is back.
+func TestAgentWritesItsResult(t *testing.T) {
+	control := t.TempDir()
+	bin := t.TempDir()
+	seatDir := t.TempDir()
+	agentScript := filepath.Join(bin, "claude-fake")
+	for path, body := range map[string]string{
+		"agents/review.md": "---\nharness: claude\nmodel: opus\ncommand: " + agentScript + "\n---\nReview it.\n",
+		"prompt.md":        "Review the toast.",
+	} {
+		full := filepath.Join(control, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("MACHINIST_DIR", control)
+	t.Setenv("MACHINIST_HARNESS", "")
+	t.Setenv("MACHINIST_MODEL", "")
+	t.Setenv(harness.SeatDirEnv, seatDir)
+	t.Setenv(harness.SeatsEnv, "")
+	resultPath := filepath.Join(t.TempDir(), "result.json")
+	t.Setenv(AgentResultEnv, resultPath)
+	run := func(body string) (int, AgentResult) {
+		t.Helper()
+		if err := os.WriteFile(agentScript, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(resultPath)
+		var stdout, stderr bytes.Buffer
+		code := Execute(t.Context(), []string{"agent", "review"}, strings.NewReader(""), &stdout, &stderr, "test")
+		raw, err := os.ReadFile(resultPath)
+		if err != nil {
+			t.Fatalf("no result file: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+		}
+		var got AgentResult
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("result %q: %v", raw, err)
+		}
+		return code, got
+	}
+
+	if code, got := run("exit 0\n"); code != 0 || got.Outcome != OutcomeDone || got.Exit != 0 || got.Agent != "review" || !got.Until.IsZero() {
+		t.Fatalf("done: code %d, result %+v", code, got)
+	}
+	if code, got := run("exit 3\n"); code != 3 || got.Outcome != OutcomeFailed || got.Exit != 3 {
+		t.Fatalf("failed: code %d, result %+v", code, got)
+	}
+
+	// Every choice out of credit for longer than ParkAfter: the job parks.
+	back := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
+	if err := harness.MarkOut(seatDir, "claude", back); err != nil {
+		t.Fatal(err)
+	}
+	code, got := run("exit 0\n")
+	if code != harness.CreditExitCode || got.Outcome != OutcomeParked || got.Exit != harness.CreditExitCode || !got.Until.Equal(back) {
+		t.Fatalf("parked: code %d, result %+v; want until %v", code, got, back)
+	}
+}

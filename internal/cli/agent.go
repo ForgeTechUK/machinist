@@ -24,68 +24,85 @@ func newAgentCommand(options *commandOptions) *cobra.Command {
 			"then prompts/rules.md if there is one, then the agent file's prompt. MACHINIST_HARNESS and MACHINIST_MODEL, when set, " +
 			"override the harness and model from the agent file; MACHINIST_EXCLUDE_HARNESS drops harnesses from its choices, and MACHINIST_FALLBACK (harness:model,...) replaces its fallbacks. " +
 			"Each agent that starts is appended to $MACHINIST_DIR/agents.jsonl. Progress prints as readable lines, " +
-			"and the tokens and cost the agent reports are recorded. It exits with the agent's exit code.",
+			"and the tokens and cost the agent reports are recorded. It exits with the agent's exit code. " +
+			"With " + AgentResultEnv + " set, it writes how the agent ended there as JSON: outcome done, failed or parked, " +
+			"the exit code, and for parked the time credit is back.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
-			control := os.Getenv("MACHINIST_DIR")
-			if control == "" {
-				return errors.New("machinist agent runs inside a step, where MACHINIST_DIR is set")
+			result := AgentResult{Agent: args[0]}
+			err := runAgent(command, options, args[0], &result)
+			if path := os.Getenv(AgentResultEnv); path != "" {
+				result.Settle(err)
+				if writeErr := result.Write(path); writeErr != nil {
+					return errors.Join(err, fmt.Errorf("agent %s: write its result: %w", args[0], writeErr))
+				}
 			}
-			system, task, agent, err := agentTurn(control, args[0])
-			if err != nil {
-				return err
-			}
-			seats := harness.ParseSeats(os.Getenv(harness.SeatsEnv))
-			seatDir := os.Getenv(harness.SeatDirEnv)
-			usagePath := filepath.Join(control, harness.UsageFile)
-			for {
-				// Every choice out of credit for long: park the job rather than
-				// hold the runner, and let the control plane resume this step.
-				if back, out := agent.CreditBack(seatDir); out && back.Sub(time.Now()) > harness.ParkAfter {
-					line := harness.CreditWaitError(agent.Name, back, harness.OutNow(seatDir))
-					fmt.Fprintf(options.stdout, "%s%s; parking the job until then\n", harness.ActionPrefix, line)
-					return &runner.OutcomeError{State: runner.State(line), ExitCode: harness.CreditExitCode}
-				}
-				chosen, seat, err := agent.Choose(command.Context(), seats, seatDir, func(wanted harness.Agent) {
-					fmt.Fprintf(options.stdout, "%sEvery %s seat is taken; waiting for one\n", harness.ActionPrefix, wanted.Harness)
-				}, func(until time.Time) {
-					fmt.Fprintf(options.stdout, "%sEvery harness this agent may run on is out of credit (%s); waiting until %s\n",
-						harness.ActionPrefix, harness.OutLine(harness.OutNow(seatDir)), until.Local().Format("15:04"))
-				})
-				if err != nil {
-					return fmt.Errorf("agent %s: %w", args[0], err)
-				}
-				argv, stdin := chosen.Command(system, task)
-				ran := protocol.Agent{Name: chosen.Name, Harness: chosen.Harness, Model: chosen.Model}
-				harness.RecordAgent(usagePath, ran)
-				if err := harness.LogAgent(filepath.Join(control, harness.AgentLogFile), ran); err != nil {
-					return fmt.Errorf("agent %s: %w", chosen.Name, err)
-				}
-				fmt.Fprintln(options.stdout, harness.AgentStartLine(chosen))
-				tail := &harness.Tail{}
-				code, err := harness.RunTail(command.Context(), chosen.Format(), argv, strings.NewReader(stdin), options.stdout, options.stderr, usagePath, tail)
-				fmt.Fprintln(options.stdout, harness.AgentEndLine)
-				seat.Release()
-				if err != nil {
-					return fmt.Errorf("agent %s: %w", chosen.Name, err)
-				}
-				if code == 0 {
-					return nil
-				}
-				// Out of credit is not the step failing: mark the harness out for
-				// every step on the machine and run the step on the next choice.
-				// The workspace keeps what the agent did; the next starts fresh.
-				if until, out := harness.OutOfCredit(chosen.Harness, tail.String()); out && command.Context().Err() == nil {
-					if markErr := harness.MarkOut(seatDir, chosen.Harness, until); markErr != nil {
-						return fmt.Errorf("agent %s: %s is out of credit, and marking it out failed: %w", chosen.Name, chosen.Harness, markErr)
-					}
-					fmt.Fprintf(options.stdout, "%s%s is out of credit until %s; running %s on its next choice\n",
-						harness.ActionPrefix, chosen.Harness, until.Local().Format("15:04"), chosen.Name)
-					continue
-				}
-				return &runner.OutcomeError{State: runner.State(fmt.Sprintf("agent %s exited with status %d", chosen.Name, code)), ExitCode: code}
-			}
+			return err
 		},
+	}
+}
+
+// runAgent runs the agent on its choices in turn, filling in result.Until
+// when the job parks for credit.
+func runAgent(command *cobra.Command, options *commandOptions, name string, result *AgentResult) error {
+	control := os.Getenv("MACHINIST_DIR")
+	if control == "" {
+		return errors.New("machinist agent runs inside a step, where MACHINIST_DIR is set")
+	}
+	system, task, agent, err := agentTurn(control, name)
+	if err != nil {
+		return err
+	}
+	seats := harness.ParseSeats(os.Getenv(harness.SeatsEnv))
+	seatDir := os.Getenv(harness.SeatDirEnv)
+	usagePath := filepath.Join(control, harness.UsageFile)
+	for {
+		// Every choice out of credit for long: park the job rather than
+		// hold the runner, and let the control plane resume this step.
+		if back, out := agent.CreditBack(seatDir); out && back.Sub(time.Now()) > harness.ParkAfter {
+			line := harness.CreditWaitError(agent.Name, back, harness.OutNow(seatDir))
+			result.Until = back.UTC()
+			fmt.Fprintf(options.stdout, "%s%s; parking the job until then\n", harness.ActionPrefix, line)
+			return &runner.OutcomeError{State: runner.State(line), ExitCode: harness.CreditExitCode}
+		}
+		chosen, seat, err := agent.Choose(command.Context(), seats, seatDir, func(wanted harness.Agent) {
+			fmt.Fprintf(options.stdout, "%sEvery %s seat is taken; waiting for one\n", harness.ActionPrefix, wanted.Harness)
+		}, func(until time.Time) {
+			fmt.Fprintf(options.stdout, "%sEvery harness this agent may run on is out of credit (%s); waiting until %s\n",
+				harness.ActionPrefix, harness.OutLine(harness.OutNow(seatDir)), until.Local().Format("15:04"))
+		})
+		if err != nil {
+			return fmt.Errorf("agent %s: %w", name, err)
+		}
+		argv, stdin := chosen.Command(system, task)
+		ran := protocol.Agent{Name: chosen.Name, Harness: chosen.Harness, Model: chosen.Model}
+		harness.RecordAgent(usagePath, ran)
+		if err := harness.LogAgent(filepath.Join(control, harness.AgentLogFile), ran); err != nil {
+			return fmt.Errorf("agent %s: %w", chosen.Name, err)
+		}
+		fmt.Fprintln(options.stdout, harness.AgentStartLine(chosen))
+		tail := &harness.Tail{}
+		code, err := harness.RunTail(command.Context(), chosen.Format(), argv, strings.NewReader(stdin), options.stdout, options.stderr, usagePath, tail)
+		fmt.Fprintln(options.stdout, harness.AgentEndLine)
+		seat.Release()
+		if err != nil {
+			return fmt.Errorf("agent %s: %w", chosen.Name, err)
+		}
+		if code == 0 {
+			return nil
+		}
+		// Out of credit is not the step failing: mark the harness out for
+		// every step on the machine and run the step on the next choice.
+		// The workspace keeps what the agent did; the next starts fresh.
+		if until, out := harness.OutOfCredit(chosen.Harness, tail.String()); out && command.Context().Err() == nil {
+			if markErr := harness.MarkOut(seatDir, chosen.Harness, until); markErr != nil {
+				return fmt.Errorf("agent %s: %s is out of credit, and marking it out failed: %w", chosen.Name, chosen.Harness, markErr)
+			}
+			fmt.Fprintf(options.stdout, "%s%s is out of credit until %s; running %s on its next choice\n",
+				harness.ActionPrefix, chosen.Harness, until.Local().Format("15:04"), chosen.Name)
+			continue
+		}
+		return &runner.OutcomeError{State: runner.State(fmt.Sprintf("agent %s exited with status %d", chosen.Name, code)), ExitCode: code}
 	}
 }
 
