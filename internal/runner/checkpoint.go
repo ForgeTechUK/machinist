@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/owainlewis/machinist/internal/protocol"
 )
@@ -111,10 +112,13 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 	}
 	restoredFiles := 0
 	for _, name := range slices.Sorted(maps.Keys(checkpoint.ControlFiles)) {
-		if !slices.Contains(protocol.CheckpointControlFiles, name) && !protocol.ValidControlFileName(name) {
+		if !protocol.ValidControlFilePath(name) {
 			continue
 		}
-		target := filepath.Join(workspace.Control, name)
+		target := filepath.Join(workspace.Control, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return fmt.Errorf("restore control file %s: %w", name, err)
+		}
 		if err := os.WriteFile(target, []byte(checkpoint.ControlFiles[name]), 0o600); err != nil {
 			return fmt.Errorf("restore control file %s: %w", name, err)
 		}
@@ -188,54 +192,73 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 	return nil
 }
 
+// readCheckpointControlFiles reads the job's state for a checkpoint: every
+// regular file under control, in any folder, except Machinist's own per-run
+// files (protocol.CheckpointSkipFiles) and hidden ones. A log keeps only its
+// end (protocol.CheckpointLogTail). Nothing is dropped silently: a file that
+// can't be kept (not text, an unsafe name, unreadable) fails the checkpoint,
+// and the caller's MaxPatchBytes check fails one that is too large.
+// extraFiles must exist as safe names; they are checkpointed like the rest
+// (a gate's details file).
 func readCheckpointControlFiles(control string, extraFiles ...string) (map[string]string, error) {
-	files := map[string]string{}
-	for _, name := range protocol.CheckpointControlFiles {
-		path := filepath.Join(control, name)
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxControlFile {
-			continue
-		}
-		body, err := os.ReadFile(path)
-		if err != nil || len(body) == 0 {
-			continue
-		}
-		files[name] = string(body)
-	}
 	for _, name := range extraFiles {
-		if name == "" {
-			continue
-		}
-		if !protocol.ValidControlFileName(name) {
+		if name != "" && !protocol.ValidControlFileName(name) {
 			return nil, fmt.Errorf("invalid control file name %q", name)
 		}
-		if _, exists := files[name]; exists {
-			continue
+	}
+	files := map[string]string{}
+	err := filepath.WalkDir(control, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		path := filepath.Join(control, name)
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+		if path == control {
+			return nil
 		}
+		if strings.HasPrefix(entry.Name(), ".") {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(control, path)
 		if err != nil {
-			return nil, fmt.Errorf("stat %s: %w", name, err)
+			return err
 		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s is not a regular file", name)
+		name := filepath.ToSlash(rel)
+		if slices.Contains(protocol.CheckpointSkipFiles, name) {
+			return nil
 		}
-		if info.Size() > maxControlFile {
-			return nil, fmt.Errorf("%s is larger than %d bytes", name, maxControlFile)
-		}
-		if info.Size() == 0 {
-			continue
+		if !protocol.ValidControlFilePath(name) {
+			return fmt.Errorf("control file %q has a name a checkpoint can't keep", name)
 		}
 		body, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", name, err)
+			return fmt.Errorf("read %s: %w", name, err)
 		}
-		if len(body) > 0 {
-			files[name] = string(body)
+		if len(body) == 0 {
+			return nil
 		}
+		if strings.HasSuffix(name, ".log") && len(body) > protocol.CheckpointLogTail {
+			body = append([]byte(protocol.CheckpointLogCut), body[len(body)-protocol.CheckpointLogTail:]...)
+		}
+		if !utf8.Valid(body) {
+			if strings.HasSuffix(name, ".log") {
+				body = []byte(strings.ToValidUTF8(string(body), "\uFFFD"))
+			} else {
+				return fmt.Errorf("control file %s is not text, so a checkpoint can't keep it", name)
+			}
+		}
+		files[name] = string(body)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return files, nil
 }
