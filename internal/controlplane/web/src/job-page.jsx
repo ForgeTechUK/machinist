@@ -5,7 +5,7 @@ import { api, SignedOutError } from "./api.js";
 import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
 import { State, relativeTime, useNow } from "./display.jsx";
-import { whyNeedsYou, failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
+import { creditGateStep, whyNeedsYou, failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
 import { Source } from "./source-mark.jsx";
@@ -598,16 +598,20 @@ function GatePanel({ ticket, canRun, onDone, onSignedOut }) {
     }
   }
 
+  // A wait for model credit resumes by itself when credit is due back; a
+  // person may resume it sooner or cancel the job.
+  const creditStep = creditGateStep(ticket);
   const countdown = gate.timeout_at ? formatCountdown(gate.timeout_at, now) : "";
+  const due = countdown === "Timed out" ? (creditStep ? "Resuming" : "Timed out") : "";
   return <section className="panel gate-panel" aria-labelledby="job-gate">
     <div className="gate-panel-head">
       <div className="gate-panel-title">
-        <h2 id="job-gate" className="label"><CirclePause className="size-3.5" aria-hidden="true" />Gate</h2>
-        {gate.step && <code className="gate-panel-step">{gate.step}</code>}
+        <h2 id="job-gate" className="label"><CirclePause className="size-3.5" aria-hidden="true" />{creditStep ? "Waiting for model credit" : "Gate"}</h2>
+        {(creditStep || gate.step) && <code className="gate-panel-step">{creditStep || gate.step}</code>}
       </div>
       {(gate.waiting_since || countdown) && <div className="gate-panel-timing">
         {gate.waiting_since && <span>Paused <time dateTime={gate.waiting_since}>{relativeTime(gate.waiting_since, now)}</time></span>}
-        {countdown && <span className="gate-panel-timeout">{countdown === "Timed out" ? "Timed out" : <>Times out in <time dateTime={gate.timeout_at}>{countdown}</time></>}</span>}
+        {countdown && <span className="gate-panel-timeout">{due || <>{creditStep ? "Resumes in" : "Times out in"} <time dateTime={gate.timeout_at}>{countdown}</time></>}</span>}
       </div>}
     </div>
     {gate.message && <p className="prose gate-panel-message">{gate.message}</p>}
@@ -625,11 +629,11 @@ function GatePanel({ ticket, canRun, onDone, onSignedOut }) {
       <div className="gate-panel-buttons">
         <Button type="button" variant="default" size="sm" onClick={() => decide("approve")} disabled={Boolean(busy)} aria-busy={busy === "approve" || undefined}>
           {busy === "approve" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <Check className="size-3.5" aria-hidden="true" />}
-          {busy === "approve" ? "Approving" : "Approve"}
+          {busy === "approve" ? (creditStep ? "Resuming" : "Approving") : (creditStep ? "Resume now" : "Approve")}
         </Button>
         <Button type="button" variant="destructive" size="sm" onClick={() => decide("deny")} disabled={Boolean(busy)} aria-busy={busy === "deny" || undefined}>
           {busy === "deny" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <X className="size-3.5" aria-hidden="true" />}
-          {busy === "deny" ? "Denying" : "Deny"}
+          {busy === "deny" ? (creditStep ? "Cancelling" : "Denying") : (creditStep ? "Cancel job" : "Deny")}
         </Button>
       </div>
     </div>}
@@ -819,7 +823,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       <div><dt>Created</dt><dd><time dateTime={ticket.created_at}>{relativeTime(ticket.created_at)}</time></dd></div>
     </dl>
     {waitingWarning && <p className="page-warning" role="status">{waitingWarning}</p>}
-    {state === "waiting" && <GatePanel key={`${ticket.id}:${ticket.gate?.step || ""}`} ticket={ticket} canRun={canRun} onDone={onChange} onSignedOut={onSignedOut} />}
+    {(state === "waiting" || state === "waiting_for_credit") && <GatePanel key={`${ticket.id}:${ticket.gate?.step || ""}`} ticket={ticket} canRun={canRun} onDone={onChange} onSignedOut={onSignedOut} />}
     {failure && <section className="panel job-failure" aria-labelledby="job-failure">
       <h2 id="job-failure" className="label"><CircleAlert className="size-3.5" aria-hidden="true" />Why it failed</h2>
       <p className="prose"><Linked text={failure} /></p>

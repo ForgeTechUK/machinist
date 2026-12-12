@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -398,4 +398,18 @@ test("whyNeedsYou reads the doctor's note, then the merge queue's ask", () => {
   assert.match(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: [] }).what, /no merge-queue label/);
   assert.equal(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: ["queue:done"] }), null, "a queued pull request needs nobody");
   assert.equal(whyNeedsYou({ state: "failed" }), null);
+});
+
+test("a job parked for model credit waits in Queued, not Needs you", () => {
+  const parked = { id: "t_1", state: "waiting", gate: { step: "credit:implement", timeout_at: "2026-12-12T18:00:00Z" } };
+  const gated = { id: "t_2", state: "waiting", gate: { step: "approve" } };
+  assert.equal(creditGateStep(parked), "implement");
+  assert.equal(creditGateStep(gated), "");
+  assert.equal(jobState(parked), "waiting_for_credit");
+  assert.equal(stateLabels.waiting_for_credit, "Waiting for credit");
+  const board = boardOf([parked, gated]);
+  assert.deepEqual(board.queued.map(job => job.ticket.id), ["t_1"]);
+  assert.deepEqual(board.needs_you.map(job => job.ticket.id), ["t_2"]);
+  assert.equal(matchesQuick(parked, false, "needs_person"), false);
+  assert.equal(matchesQuick(gated, false, "needs_person"), true);
 });

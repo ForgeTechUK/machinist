@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,21 +38,36 @@ var creditPatterns = map[string][]*regexp.Regexp{
 		regexp.MustCompile(`(?i)you've (hit|reached) your (usage )?limit`),
 		regexp.MustCompile(`(?i)out of (extra )?usage`),
 		regexp.MustCompile(`(?i)credit balance is too low`),
+		// Claude Code's weekly and session limits: "Hit the seven-day rate
+		// limit, resets at 2026-12-12 18:00 UTC" and "You've hit your weekly
+		// limit · resets Dec 12, 6pm (UTC)".
+		regexp.MustCompile(`(?i)\bhit (the|your) (seven-day|7-day|weekly|five-hour|5-hour|session|opus|sonnet|usage)( rate)? limit`),
 	},
 	"agy": {
 		regexp.MustCompile(`RESOURCE_EXHAUSTED`),
 		regexp.MustCompile(`(?i)quota (has been )?(exceeded|exhausted)`),
 		regexp.MustCompile(`(?i)(you've|you have) (hit|reached) your (usage |model )?(limit|quota)`),
+		regexp.MustCompile(`(?i)individual quota reached`),
 	},
 }
 
 var (
-	resetEpoch    = regexp.MustCompile(`\|(\d{10})\b`)
-	resetIn       = regexp.MustCompile(`(?i)(?:retry(?:Delay)?|try again|resets?)\D{0,12}?(\d+(?:\.\d+)?)\s*(s|sec|seconds|m|min|minutes|h|hours?)\b`)
-	resetClock    = regexp.MustCompile(`(?i)resets?(?: at)?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?`)
-	resetRFC3339  = regexp.MustCompile(`\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))`)
+	resetEpoch   = regexp.MustCompile(`\|(\d{10})\b`)
+	resetRFC3339 = regexp.MustCompile(`\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))`)
+	// "resets at 2026-12-12 18:00 UTC"
+	resetDateTime = regexp.MustCompile(`(?i)resets?(?: at)?\s+(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(?::\d{2})?\s*(\(?UTC\)?|Z)?`)
+	// "resets Dec 12, 6pm (UTC)" or "resets Dec 12 at 18:00"
+	resetMonthDay = regexp.MustCompile(`(?i)resets?(?: at| on)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(\(?UTC\)?)?`)
+	// "Resets in 47h46m21s", "retryDelay":"90s", "Try again in 2 hours"
+	resetIn  = regexp.MustCompile(`(?i)(?:retry(?:Delay)?|try again|resets?)\W{0,4}(?:in|after)?\W{0,3}((?:\d+(?:\.\d+)?\s*(?:hours?|h|minutes?|min|m|seconds?|sec|s)\s*){1,3})`)
+	duration = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(hours?|h|minutes?|min|m|seconds?|sec|s)`)
+	// "resets 11pm", "resets at 3am", "resets 23:00": a clock time, never
+	// the start of a date.
+	resetClock    = regexp.MustCompile(`(?i)resets?(?: at)?\s+(\d{1,2})(?::(\d{2})|\s*(am|pm))(?:\s*(\(?UTC\)?))?\b`)
 	harnessMarker = regexp.MustCompile(`^[a-z0-9_-]+$`)
 )
+
+var months = map[string]time.Month{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 
 // OutOfCredit reports whether text, what a harness printed, says it is out of
 // credit, and until when.
@@ -69,54 +85,154 @@ func OutOfCredit(harnessName, text string) (time.Time, bool) {
 	return resetTime(text), true
 }
 
-// resetTime reads when the limit resets from the message, or gives
-// defaultOut from now.
+// resetTime reads when the limit resets from the message: the latest of the
+// reset times it names, since a message can carry a short retry hint beside
+// the real reset (agy's "Resets in 47h46m" beside a retry delay), or log
+// timestamps from before it. With none in the future it gives defaultOut from
+// now, and it never goes past maxOut.
 func resetTime(text string) time.Time {
 	at := now()
-	until := time.Time{}
-	if m := resetEpoch.FindStringSubmatch(text); m != nil {
-		if seconds, err := strconv.ParseInt(m[1], 10, 64); err == nil {
-			until = time.Unix(seconds, 0)
-		}
-	} else if m := resetRFC3339.FindStringSubmatch(text); m != nil {
-		until, _ = time.Parse(time.RFC3339, m[1])
-	} else if m := resetIn.FindStringSubmatch(text); m != nil {
-		amount, _ := strconv.ParseFloat(m[1], 64)
-		unit := time.Second
-		switch strings.ToLower(m[2])[0] {
-		case 'm':
-			unit = time.Minute
-		case 'h':
-			unit = time.Hour
-		}
-		until = at.Add(time.Duration(amount * float64(unit)))
-	} else if m := resetClock.FindStringSubmatch(text); m != nil {
-		hour, _ := strconv.Atoi(m[1])
-		minute, _ := strconv.Atoi(m[2])
-		switch strings.ToLower(m[3]) {
-		case "pm":
-			if hour < 12 {
-				hour += 12
-			}
-		case "am":
-			if hour == 12 {
-				hour = 0
-			}
-		}
-		if hour < 24 && minute < 60 {
-			until = time.Date(at.Year(), at.Month(), at.Day(), hour, minute, 0, 0, at.Location())
-			if !until.After(at) {
-				until = until.Add(24 * time.Hour)
-			}
+	var until time.Time
+	consider := func(t time.Time) {
+		if t.After(at) && t.After(until) {
+			until = t
 		}
 	}
-	if !until.After(at) {
+	zone := func(utc string) *time.Location {
+		if utc != "" {
+			return time.UTC
+		}
+		return at.Location()
+	}
+	for _, m := range resetEpoch.FindAllStringSubmatch(text, -1) {
+		if seconds, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			consider(time.Unix(seconds, 0))
+		}
+	}
+	for _, m := range resetRFC3339.FindAllStringSubmatch(text, -1) {
+		if t, err := time.Parse(time.RFC3339, m[1]); err == nil {
+			consider(t)
+		}
+	}
+	for _, m := range resetDateTime.FindAllStringSubmatch(text, -1) {
+		day, err := time.ParseInLocation("2006-01-02", m[1], zone(m[4]))
+		hour, _ := strconv.Atoi(m[2])
+		minute, _ := strconv.Atoi(m[3])
+		if err == nil && hour < 24 && minute < 60 {
+			consider(day.Add(time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute))
+		}
+	}
+	for _, m := range resetMonthDay.FindAllStringSubmatch(text, -1) {
+		day, _ := strconv.Atoi(m[2])
+		hour, ok := clockHour(m[3], m[5])
+		minute, _ := strconv.Atoi(m[4])
+		if !ok || minute >= 60 || day < 1 || day > 31 {
+			continue
+		}
+		loc := zone(m[6])
+		t := time.Date(at.In(loc).Year(), months[strings.ToLower(m[1][:3])], day, hour, minute, 0, 0, loc)
+		if t.Before(at.Add(-24 * time.Hour)) {
+			t = t.AddDate(1, 0, 0)
+		}
+		consider(t)
+	}
+	for _, m := range resetIn.FindAllStringSubmatch(text, -1) {
+		var total time.Duration
+		for _, part := range duration.FindAllStringSubmatch(m[1], -1) {
+			amount, _ := strconv.ParseFloat(part[1], 64)
+			unit := time.Second
+			switch strings.ToLower(part[2])[0] {
+			case 'm':
+				unit = time.Minute
+			case 'h':
+				unit = time.Hour
+			}
+			total += time.Duration(amount * float64(unit))
+		}
+		consider(at.Add(total))
+	}
+	for _, m := range resetClock.FindAllStringSubmatch(text, -1) {
+		hour, ok := clockHour(m[1], m[3])
+		minute, _ := strconv.Atoi(m[2])
+		if !ok || minute >= 60 {
+			continue
+		}
+		loc := zone(m[4])
+		local := at.In(loc)
+		t := time.Date(local.Year(), local.Month(), local.Day(), hour, minute, 0, 0, loc)
+		if !t.After(at) {
+			t = t.Add(24 * time.Hour)
+		}
+		consider(t)
+	}
+	if until.IsZero() {
 		return at.Add(defaultOut)
 	}
 	if until.Sub(at) > maxOut {
 		return at.Add(maxOut)
 	}
 	return until
+}
+
+// clockHour reads an hour with an optional am or pm.
+func clockHour(hourText, ampm string) (int, bool) {
+	hour, err := strconv.Atoi(hourText)
+	if err != nil {
+		return 0, false
+	}
+	switch strings.ToLower(ampm) {
+	case "pm":
+		if hour < 1 || hour > 12 {
+			return 0, false
+		}
+		if hour < 12 {
+			hour += 12
+		}
+	case "am":
+		if hour < 1 || hour > 12 {
+			return 0, false
+		}
+		if hour == 12 {
+			hour = 0
+		}
+	}
+	return hour, hour < 24
+}
+
+// ParkAfter is how long a step waits in place for credit to come back. A
+// longer wait parks the job instead: the step ends with CreditWaitError and
+// the control plane resumes the job from that step once credit is back, so a
+// runner slot isn't held for hours.
+const ParkAfter = 10 * time.Minute
+
+// CreditExitCode is the exit code of a step that parked for credit
+// (EX_TEMPFAIL).
+const CreditExitCode = 75
+
+// creditWait is the phrase a parked step's error carries, followed by an
+// RFC 3339 time. The control plane reads it with CreditWaitUntil.
+const creditWait = "out of model credit until "
+
+var creditWaitLine = regexp.MustCompile(regexp.QuoteMeta(creditWait) + `(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
+
+// CreditWaitError is the error of a step that parked because every harness
+// its agent may run on is out of credit until Until.
+func CreditWaitError(agent string, until time.Time, out map[string]time.Time) string {
+	line := fmt.Sprintf("agent %s is %s%s", agent, creditWait, until.UTC().Format(time.RFC3339))
+	if len(out) > 0 {
+		line += " (" + OutLine(out) + ")"
+	}
+	return line
+}
+
+// CreditWaitUntil reads a parked step's error: when it may resume.
+func CreditWaitUntil(stepError string) (time.Time, bool) {
+	m := creditWaitLine.FindStringSubmatch(stepError)
+	if m == nil {
+		return time.Time{}, false
+	}
+	until, err := time.Parse(time.RFC3339, m[1])
+	return until, err == nil
 }
 
 func creditDir(dir string) string {

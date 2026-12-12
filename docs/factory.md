@@ -574,19 +574,26 @@ counting the harness each step actually chose.
 #### Out of credit
 
 When a harness stops because its subscription or quota ran out (Claude Code's
-usage limit, or Gemini's `RESOURCE_EXHAUSTED` through `agy`), `machinist
-agent` doesn't fail the step. It marks the harness out until the reset time
-the message gives (an hour when it gives none, eight days at most) in
-`out/<harness>` under `MACHINIST_SEAT_DIR`, and runs the step again on the
-agent's next choice, in the same workspace with a fresh conversation. Every
-step on the machine then skips that harness until it resets. Any other
-failure still fails the step.
+usage or weekly limit, or Gemini's `RESOURCE_EXHAUSTED` and "individual quota
+reached" through `agy`), `machinist agent` doesn't fail the step. It marks the
+harness out until the reset time the message gives (the latest one it names,
+such as "resets Dec 12, 6pm (UTC)" or a retry delay; an hour when it gives
+none, eight days at most) in `out/<harness>` under `MACHINIST_SEAT_DIR`, and
+runs the step again on the agent's next choice, in the same workspace with a
+fresh conversation. Every step on the machine then skips that harness until it
+resets. Any other failure still fails the step.
 
-When every choice an agent has is out, the step waits for the first to come
-back, saying so every ten minutes so its idle timeout doesn't fire. Its
-`timeout` still applies, so a long outage ends the job; leave an agent with no
-free harness in its chain (pi, say) only where waiting is right, such as a
-review that must not run on the same model that wrote the code.
+When every choice an agent has is out and the first is back within ten
+minutes, the step waits for it. When it is out for longer, the step parks the
+job: it exits with status 75 and an error saying `out of model credit until`
+the time the first choice is back. The control plane doesn't fail the job.
+It waits at a model-credit gate (Waiting for credit, in Queued on the board),
+which never times out and doesn't count against the job's timeout, and
+resumes the job from that step's checkpoint once credit is due back. If credit
+is still out then, the step parks again with the new reset time. A person can
+resume it sooner from the job page, or cancel it. Leave an agent with no free
+harness in its chain (pi, say) only where waiting is right, such as a review
+that must not run on the same model that wrote the code.
 
 A runner can take less work while its paid harnesses are all out, so the
 free one isn't queued behind:

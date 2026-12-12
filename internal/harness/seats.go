@@ -121,6 +121,22 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 	}
 }
 
+// CreditBack reports, when every harness the agent may run on is out of
+// credit, when the first of them comes back.
+func (a Agent) CreditBack(dir string) (time.Time, bool) {
+	var soonest time.Time
+	for _, choice := range a.Choices() {
+		until, out := OutUntil(dir, choice.Harness)
+		if !out {
+			return time.Time{}, false
+		}
+		if soonest.IsZero() || until.Before(soonest) {
+			soonest = until
+		}
+	}
+	return soonest, !soonest.IsZero()
+}
+
 // installed reports whether the agent's program is on this machine.
 func installed(a Agent) bool {
 	argv, _ := a.Command("", "")

@@ -41,6 +41,37 @@ func TestOutOfCreditReadsOnlyLimitMessagesAndTheirResetTime(t *testing.T) {
 	}
 }
 
+// The messages that failed nine factory jobs on 10 Dec instead of moving
+// them on: Claude's weekly limit, and agy's quota with a 47-hour reset that
+// was read as an hour.
+func TestOutOfCreditReadsTheWeeklyLimitAndTheRealReset(t *testing.T) {
+	at := time.Date(2026, 12, 10, 18, 58, 0, 0, time.UTC)
+	frozen(t, at)
+	reset := time.Date(2026, 12, 12, 18, 0, 0, 0, time.UTC)
+	for _, text := range []string{
+		"Near the seven-day rate limit (99% used)\nHit the seven-day rate limit, resets at 2026-12-12 18:00 UTC\nYou've hit your weekly limit · resets Dec 12, 6pm (UTC)\nStopped (success) after 4 turns in 11s, $0.14",
+		"Hit the seven-day rate limit, resets at 2026-12-12 18:00 UTC",
+		"You've hit your weekly limit · resets Dec 12, 6pm (UTC)",
+	} {
+		got, out := OutOfCredit("claude", text)
+		if !out || !got.Equal(reset) {
+			t.Errorf("OutOfCredit(claude, %q) = %v, %v; want %v", text, got, out, reset)
+		}
+	}
+	if _, out := OutOfCredit("claude", "Near the seven-day rate limit (99% used)"); out {
+		t.Error("a warning near the limit is not out of credit")
+	}
+
+	agy := "2026-12-10T22:06:01Z error: Individual quota reached for gemini-4-neon-xhigh. Resets in 47h46m21s.\n" +
+		`AGY_ERROR: RESOURCE_EXHAUSTED (code 429) {"retryDelay":"3600s"} retryable: true`
+	at = time.Date(2026, 12, 10, 22, 6, 30, 0, time.UTC)
+	frozen(t, at)
+	got, out := OutOfCredit("agy", agy)
+	if want := at.Add(47*time.Hour + 46*time.Minute + 21*time.Second); !out || !got.Equal(want) {
+		t.Fatalf("agy = %v, %v; want %v", got, out, want)
+	}
+}
+
 func TestAResetTimeFarOffIsCapped(t *testing.T) {
 	at := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
 	frozen(t, at)
