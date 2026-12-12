@@ -381,8 +381,15 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 					})
 				}
 				if canCheckpointStep(request.Steps, index) {
-					if cp, cpErr := captureCheckpoint(workspace, request.Branch, request.BaseBranch, step.Name); cpErr == nil {
+					cp, cpErr := captureCheckpoint(workspace, request.Branch, request.BaseBranch, step.Name)
+					if cpErr == nil {
 						output.Checkpoint = cp
+					} else {
+						// No checkpoint means no retry from this step: say why,
+						// where a person and the doctor will see it.
+						_ = log.append("checkpoint.failed", "", step.Name+": "+cpErr.Error())
+						_ = log.appendOutput("stderr", []byte("machinist: no checkpoint, so the job can't be retried from "+step.Name+": "+cpErr.Error()+"\n"))
+						output.Error += "; no checkpoint: " + cpErr.Error()
 					}
 				}
 			}

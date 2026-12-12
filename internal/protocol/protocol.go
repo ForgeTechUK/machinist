@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -86,33 +87,37 @@ type TriggerRequest struct {
 	Vars   map[string]string `json:"vars,omitempty"`
 }
 
-// CheckpointControlFiles lists the $MACHINIST_DIR control files persisted in a
-// failure checkpoint and restored when retrying from a step.
-var CheckpointControlFiles = []string{
-	"review.json",
-	"first-review.json",
-	"assumptions.md",
-	"merge-gate.json",
-	// The factory's files that one step writes and a later one reads: a run
-	// retried from a later step must see them, or a gate that keys on them
-	// (red-lock.json: "this job has locked tests") silently passes.
-	"ticket.json",
-	"red.json",
-	"red-lock.json",
-	"tier.json",
-	"held-findings.json",
-	"addressed.json",
-	"coverage.json",
-	"apply.json",
-	// lane.json: the job's lane (the factory's Claude-only lane for Qwen's
-	// never tier); agents.jsonl: every agent the job ran and its harness,
-	// which publish reads to show no excluded harness worked on the job.
-	"lane.json",
-	"agents.jsonl",
-	// ladder.json: the rung the job's fixers have climbed to.
-	"ladder.json",
-	// Files over MaxControlFileBytes are left out, so a long log is not.
-	"lint.log",
+// CheckpointSkipFiles are the control files a checkpoint leaves out: what
+// Machinist itself writes for one run (a step's usage, the hand-over and
+// finish files, the on_failure hook's input and output, the backlog and the
+// saved patch). Everything else in $MACHINIST_DIR, in any folder, is the job's
+// state and is checkpointed whole, so a step resumed later sees every file the
+// steps before it left, whatever the pipeline names them.
+var CheckpointSkipFiles = []string{
+	"usage.json", ShipFile, FinishFile, FailureFile, DoctorFile, BacklogFile, PatchFile,
+}
+
+// CheckpointLogTail is how much of a log (*.log) a checkpoint keeps: its last
+// part, marked, so a long log doesn't crowd out the state. Any other file is
+// kept whole, and a checkpoint that would pass MaxPatchBytes fails loudly.
+const CheckpointLogTail = MaxControlFileBytes
+
+// CheckpointLogCut starts a log the checkpoint kept only the end of.
+const CheckpointLogCut = "[machinist: the checkpoint kept the end of this log]\n"
+
+// ValidControlFilePath reports whether name is a safe relative path inside
+// $MACHINIST_DIR: slash-separated segments that are each a valid control
+// file name.
+func ValidControlFilePath(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, segment := range strings.Split(name, "/") {
+		if !ValidControlFileName(segment) {
+			return false
+		}
+	}
+	return true
 }
 
 // Checkpoint is the workspace state saved when a step after checkout fails or
