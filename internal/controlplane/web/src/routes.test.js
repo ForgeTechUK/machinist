@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { jobHref, redirectFor, routeFromHash, settingsHref } from "./routes.js";
+import { jobHref, redirectFor, reportHref, routeFromHash, settingsHref } from "./routes.js";
 
 test("the dashboard, jobs, automations, the new job form and runners are addressable", () => {
   for (const view of ["dashboard", "jobs", "automations", "new", "runners"]) assert.deepEqual(routeFromHash(`#/${view}`), { view, jobID: "" });
@@ -46,4 +46,12 @@ test("a job has its own route", () => {
 
 test("a malformed job route opens the list", () => {
   assert.deepEqual(routeFromHash("#/jobs/%E0%A4%A"), { view: "jobs", jobID: "" });
+});
+
+test("each report has its own route", () => {
+  assert.equal(reportHref("build-map"), "#/reports/build-map");
+  assert.deepEqual(routeFromHash(reportHref("build-map")), { view: "report", jobID: "", report: "build-map" });
+  assert.deepEqual(routeFromHash("#/reports/"), { view: "dashboard", jobID: "" });
+  assert.deepEqual(routeFromHash("#/reports/%E0%A4%A"), { view: "dashboard", jobID: "" });
+  assert.equal(redirectFor(reportHref("build-map")), "");
 });

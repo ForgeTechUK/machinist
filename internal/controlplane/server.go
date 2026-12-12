@@ -58,6 +58,8 @@ type Server struct {
 	log      io.Writer
 	// backlog is the latest work waiting to become jobs, per repository.
 	backlog *backlogs
+	// reports rebuilds server.reports on their timers.
+	reports *reports
 	// credit is each runner's last word on its harnesses' credit, by name.
 	credit sync.Map
 	// linear takes work from Linear, when it is on.
@@ -280,6 +282,7 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 		oauthHTTPClient:     &http.Client{Timeout: 10 * time.Second},
 		githubSem:           make(chan struct{}, maxConcurrentGitHubLookups),
 		backlog:             newBacklogs(machinistConfig.Server.Database),
+		reports:             newReports(),
 	}
 	if app != nil {
 		server.app = app
@@ -652,6 +655,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/automations/{name}", s.requireScope(tickets.ScopeRun, s.deleteAutomation))
 	mux.HandleFunc("POST /api/v1/automations/{name}/run", s.requireScope(tickets.ScopeRun, s.runAutomation))
 	mux.HandleFunc("POST /api/v1/reload", s.requireToken(s.reload))
+	mux.HandleFunc("GET /api/v1/reports", s.requireScope(tickets.ScopeRead, s.listReports))
+	mux.HandleFunc("POST /api/v1/reports/{name}/refresh", s.requireScope(tickets.ScopeRun, s.refreshReport))
+	mux.HandleFunc("GET /reports/{name}", s.requireScope(tickets.ScopeRead, s.serveReport))
+	mux.HandleFunc("GET /reports/{name}/{path...}", s.requireScope(tickets.ScopeRead, s.serveReport))
 	mux.HandleFunc("GET /api/v1/factory/update", s.requireToken(s.getFactoryUpdate))
 	mux.HandleFunc("POST /api/v1/factory/update", s.requireToken(s.requestFactoryUpdate))
 	mux.Handle("/", http.FileServer(http.FS(mustSub(webAssets, "web/dist"))))

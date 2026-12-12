@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/instrument-sans/wdth.css";
-import { CalendarClock, ChartColumn, GitMerge, LoaderCircle, LogOut, Rows3, Server, Settings2 } from "lucide-react";
+import { CalendarClock, ChartColumn, ChartGantt, GitMerge, LoaderCircle, LogOut, Rows3, Server, Settings2 } from "lucide-react";
 import { Brand } from "@/components/ui/brand";
 import { cn } from "@/lib/utils";
-import { redirectFor, routeFromHash, settingsHref } from "@/routes";
+import { redirectFor, reportHref, routeFromHash, settingsHref } from "@/routes";
 import { createStatusLoader } from "@/status-loader";
 import { api, SignedOutError } from "./api.js";
 import { AutomationsPage } from "./automations-view.jsx";
@@ -13,6 +13,7 @@ import { JobPage } from "./job-page.jsx";
 import { JobsPage } from "./jobs-page.jsx";
 import { MergeQueuePage } from "./merge-queue-page.jsx";
 import { NewJobPage } from "./new-job-page.jsx";
+import { ReportPage } from "./report-page.jsx";
 import { RunnersPage } from "./runners.jsx";
 import { defaultSettingsPage } from "./settings.js";
 import { settingsNeedAttention, shouldOpenSetup } from "./setup.js";
@@ -26,6 +27,15 @@ const pollMillis = 2000;
 const emptyStatus = { runners: [], queue: null };
 const defaultAuthStatus = { methods: [], token_signin_enabled: true };
 const navigation = [["dashboard", ChartColumn, "Dashboard"], ["jobs", Rows3, "Jobs"], ["automations", CalendarClock, "Automations"], ["runners", Server, "Runners"], ["merge-queue", GitMerge, "Merge queue"], ["settings", Settings2, "Settings"]];
+
+// withReports puts the control plane's reports (server.reports) in the
+// navigation after the merge queue, each as a page of its own.
+function withReports(reports) {
+  const items = navigation.map(([page, Icon, label]) => ({ key: page, href: `#/${page}`, Icon, label }));
+  const at = items.findIndex(item => item.key === "settings");
+  items.splice(at, 0, ...reports.map(report => ({ key: `report:${report.name}`, href: reportHref(report.name), Icon: ChartGantt, label: report.title })));
+  return items;
+}
 
 // followRedirect moves an old address, such as #/setup, to where it lives now,
 // in place, so Back does not return to it. It returns the hash to show.
@@ -109,6 +119,7 @@ function App() {
   const isAdmin = role === "admin";
   const [route, setRoute] = useState(() => routeFromHash(followRedirect("admin"), "admin"));
   const [setup, setSetup] = useState(null);
+  const [reports, setReports] = useState([]);
   const [signingOut, setSigningOut] = useState(false);
   const signedOut = useCallback(() => {
     clearSettingsCache();
@@ -187,6 +198,16 @@ function App() {
     return () => { stopped = true; loader.current.cancel(); window.clearTimeout(timer); };
   }, [session.signedIn]);
 
+  // The reports in the navigation: read once on sign-in, and kept fresh by a
+  // report's page while it is open.
+  useEffect(() => {
+    if (!session.signedIn) return undefined;
+    let cancelled = false;
+    api("/api/v1/reports").then(found => { if (!cancelled) setReports(found.reports || []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [session.signedIn]);
+  const reportsChanged = useCallback(found => setReports(found), []);
+
   // A new install opens on the setup checklist until every required step is done.
   // Only admins can read /api/v1/setup.
   useEffect(() => {
@@ -213,7 +234,7 @@ function App() {
 
   if (!session.checked) return <AppBootSkeleton />;
   if (!session.signedIn) return <SignIn authStatus={authStatus} error={bootError} onRetry={checkSession} onSignedIn={checkSession} />;
-  const active = route.view === "job" || route.view === "new" ? "jobs" : route.view;
+  const active = route.view === "job" || route.view === "new" ? "jobs" : route.view === "report" ? `report:${route.report}` : route.view;
   const user = session.me?.user;
   const handle = user ? `@${user.github_login}` : session.me?.token_name;
 
@@ -221,7 +242,7 @@ function App() {
     <aside className="app-sidebar">
       <Brand />
       <nav className="primary-nav" aria-label="Primary">
-        {navigation.map(([page, Icon, label]) => <a key={page} href={page === "settings" ? settingsHref(defaultSettingsPage(role)) : `#/${page}`} aria-current={active === page ? "page" : undefined} className={cn("nav-item", active === page && "nav-item-active")}><Icon aria-hidden="true" /><span>{label}</span>{page === "settings" && isAdmin && settingsNeedAttention(setup) && <span className="nav-dot" aria-label="Settings need attention" />}</a>)}
+        {withReports(reports).map(({ key, href, Icon, label }) => <a key={key} href={key === "settings" ? settingsHref(defaultSettingsPage(role)) : href} aria-current={active === key ? "page" : undefined} className={cn("nav-item", active === key && "nav-item-active")}><Icon aria-hidden="true" /><span>{label}</span>{key === "settings" && isAdmin && settingsNeedAttention(setup) && <span className="nav-dot" aria-label="Settings need attention" />}</a>)}
       </nav>
       <div className="sidebar-foot">
         {handle && <a className="sidebar-user" href={settingsHref("account")}>
@@ -243,6 +264,7 @@ function App() {
       {route.view === "dashboard" && <DashboardPage role={role} onSignedOut={signedOut} />}
       {route.view === "settings" && <SettingsPage page={route.page} setup={setup} me={session.me} role={role} onSignedOut={signedOut} onSetupChange={setSetup} />}
       {route.view === "merge-queue" && <MergeQueuePage role={role} onSignedOut={signedOut} />}
+      {route.view === "report" && <ReportPage key={route.report} name={route.report} role={role} onSignedOut={signedOut} onChange={reportsChanged} />}
       {route.view === "runners" && <RunnersPage runners={status.runners} queue={status.queue} loaded={loaded} error={error} role={role} onChange={() => loader.current.refresh()} onSignedOut={signedOut} />}
     </main>
   </div>;

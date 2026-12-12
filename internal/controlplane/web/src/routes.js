@@ -3,6 +3,7 @@ import { defaultSettingsPage, settingsPages, visibleSettingsPages } from "./sett
 const pages = new Set(["dashboard", "jobs", "automations", "new", "runners", "merge-queue"]);
 const settingsPageNames = new Set(settingsPages.map(([page]) => page));
 
+// #/reports/<name> shows one of the control plane's reports.
 // #/dashboard shows the numbers and is where the app opens, #/jobs lists jobs, #/jobs/<id> opens one, #/automations
 // lists automations, #/new starts a job, #/runners lists runners and #/settings/<page> shows one page of settings.
 export function routeFromHash(hash, role = "admin") {
@@ -15,6 +16,13 @@ export function routeFromHash(hash, role = "admin") {
     }
   }
   if (value === "jobs/") return { view: "jobs", jobID: "" };
+  if (value.startsWith("reports/") && value.slice(8)) {
+    try {
+      return { view: "report", jobID: "", report: decodeURIComponent(value.slice(8)) };
+    } catch {
+      return { view: "dashboard", jobID: "" };
+    }
+  }
   if (value === "settings" || value.startsWith("settings/")) {
     const rawPage = value.slice("settings/".length);
     const page = rawPage === "presets" ? "pipelines" : rawPage;
@@ -40,6 +48,10 @@ export function redirectFor(hash, role = "admin") {
 
 export function jobHref(id) {
   return `#/jobs/${encodeURIComponent(id)}`;
+}
+
+export function reportHref(name) {
+  return `#/reports/${encodeURIComponent(name)}`;
 }
 
 export function settingsHref(page) {

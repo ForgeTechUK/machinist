@@ -45,6 +45,13 @@ server:
   database: .machinist/tickets.db
   factory: factory
   # factory_update: /var/lib/machinist/factory-update
+  # reports:
+  #   - name: build-map
+  #     title: Build map
+  #     command: [python3, -I, reports/buildmap.py, run]
+  #     repository: owner/repo
+  #     every: 20m
+  #     dir: /var/lib/machinist/reports/build-map
   default_pipeline: default
   run_timeout: 60m
   # retention_days: 30
@@ -81,6 +88,7 @@ github:
 | `database` | SQLite file path (default `.machinist/tickets.db`) or a PostgreSQL URL (`postgres://` or `postgresql://`). Overridden by the `DATABASE_URL` environment variable. Back this up |
 | `factory` | The factory directory |
 | `factory_update` | Optional spool directory shared with a privileged factory updater. When set, Settings → Pipelines shows **Update factory**. See [Updating the factory from the UI](#updating-the-factory-from-the-ui) |
+| `reports` | Optional pages the control plane rebuilds on a timer and shows in the web UI. See [Reports](#reports) |
 | `default_pipeline` | The pipeline a job uses when it names none (legacy alias: `default_preset`). Cannot declare required [pipeline inputs](factory.md#pipeline-inputs) (inputs with no `default:`) |
 | `run_timeout` | The deadline for one run, when its pipeline sets none |
 | `retention_days` | Days to keep finished run activity events, saved patches, and progress rows for inactive tickets (`1` to `3650`, default `30`). Pruned hourly on the control plane leader while preserving tickets, runs, stages, and active jobs (`working`, `waiting`, `pr_ready`) |
@@ -163,6 +171,40 @@ only drops a request in the spool directory and shows what the updater reports.
 
 The spool must be writable by the control plane's user and readable by the updater; nothing
 in it is a secret.
+
+### Reports
+
+`server.reports` lists pages the control plane keeps up to date itself, such as a build map
+of a repository's epics. Each one is a command from the factory directory that writes a
+static site. The web UI shows each report in the navigation, framed on a page of its own,
+with when it was last built and a **Rebuild now** button (operators and admins).
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Lower-case letters, digits and dashes. The page is `#/reports/<name>` and the site `/reports/<name>/` |
+| `title` | What the navigation and the page call it (default: the name) |
+| `command` | The command and its arguments, run with the factory directory as its working directory. No shell |
+| `repository` | Optional `owner/name`. The command gets a GitHub App installation token for it as `GITHUB_TOKEN` |
+| `every` | How often to rebuild it, at least `1m` (default `30m`) |
+| `timeout` | How long one build may take (default `10m`) |
+| `dir` | Where the report lives: `site/` (served), `state/` (the command's own) and `status.json`. The control plane's user must be able to write it |
+
+The command runs on the control plane leader, one build of a report at a time. It sees only
+`PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ` and `TMPDIR` from the control plane's environment, plus:
+
+- `MACHINIST_REPORT`: the report's name.
+- `MACHINIST_REPORT_OUT`: an empty directory for the site. It must write `index.html` there.
+- `MACHINIST_REPORT_STATE`: a directory that is kept between builds, for history and caches.
+- `GITHUB_TOKEN` and `MACHINIST_REPORT_REPOSITORY`, when `repository` is set.
+
+When the command exits `0` having written `index.html`, the new site replaces the old one in
+one rename. When it fails or runs out of time, the last good site stays and the page shows the
+end of what it printed. The site is served behind the usual sign-in, may be framed only by the
+control plane's own pages, and may load only its own files (`connect-src 'none'`). Links in it
+should open a new tab (`target="_blank"`).
+
+`GET /api/v1/reports` lists each report with `ready`, `running`, `updated_at`, `next_at`, `ok`
+and `error`. `POST /api/v1/reports/<name>/refresh` (run scope) asks for a build now.
 
 ### Merge gate, observe mode and per-repository policy
 
