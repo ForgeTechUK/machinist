@@ -141,11 +141,69 @@ func TestAReportRunsWhenDueOrAskedAndNotTwiceAtOnce(t *testing.T) {
 	}
 	r.finish(report.Name)
 	r.ask(report.Name)
-	if !r.isRunning(report.Name) {
-		t.Fatal("an asked-for report should show as running")
+	if _, ok := r.askedFor(report.Name); !ok {
+		t.Fatal("an asked-for report should be waiting")
 	}
 	if !r.start(report, now.Add(time.Minute)) {
 		t.Fatal("an asked-for report should run at once")
+	}
+	r.finish(report.Name)
+	if _, ok := r.askedFor(report.Name); ok {
+		t.Fatal("the ask should be used up")
+	}
+
+	r.askAt(report.Name, now.Add(30*time.Minute))
+	r.askAt(report.Name, now.Add(2*time.Minute))
+	r.askAt(report.Name, now.Add(10*time.Minute))
+	if at, _ := r.askedFor(report.Name); !at.Equal(now.Add(2 * time.Minute)) {
+		t.Fatalf("the earliest ask should stand, got %s", at)
+	}
+	if r.start(report, now.Add(time.Minute)) {
+		t.Fatal("started before the time it was asked for")
+	}
+	if !r.start(report, now.Add(3*time.Minute)) {
+		t.Fatal("not started when its time came, though not otherwise due")
+	}
+}
+
+func TestAnAfterMergeReportRebuildsShortlyAfterABatchMerges(t *testing.T) {
+	batches := `{"history":[{"n":7,"outcome":"failed"},{"n":5,"outcome":"merged"}]}`
+	queue := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/status.json" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, batches)
+	}))
+	defer queue.Close()
+	t.Setenv(mergeQueueURLEnv, queue.URL)
+	s, report := reportServer(t, "", "")
+	report.AfterMerge = true
+	plain := report
+	plain.Name, plain.AfterMerge = "plain", false
+	s.config.Server.Reports = []config.Report{report, plain}
+	now := time.Now()
+
+	s.watchMerges(context.Background(), now)
+	if _, ok := s.reports.askedFor(report.Name); ok {
+		t.Fatal("the first read only notes where the queue is")
+	}
+	batches = `{"history":[{"n":8,"outcome":"merged"},{"n":7,"outcome":"failed"},{"n":5,"outcome":"merged"}]}`
+	s.watchMerges(context.Background(), now.Add(30*time.Second))
+	if _, ok := s.reports.askedFor(report.Name); ok {
+		t.Fatal("read the queue again within a minute")
+	}
+	s.watchMerges(context.Background(), now.Add(61*time.Second))
+	at, ok := s.reports.askedFor(report.Name)
+	if !ok || !at.Equal(now.Add(61*time.Second+reportMergeSettle)) {
+		t.Fatalf("after batch 8 merged: asked %v for %s", ok, at)
+	}
+	if _, ok := s.reports.askedFor("plain"); ok {
+		t.Fatal("a report without after_merge was asked for")
+	}
+	s.now = func() time.Time { return now.Add(61 * time.Second) }
+	if status := s.reportStatus(report); status.QueuedFor == "" || status.Running || !status.AfterMerge {
+		t.Fatalf("status = %+v", status)
 	}
 }
 

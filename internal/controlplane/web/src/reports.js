@@ -18,8 +18,17 @@ export function reportLine(report, now = Date.now()) {
   if (report.running) parts.push(report.ready ? "Rebuilding now" : "Building for the first time");
   else if (report.updated_at) parts.push(`Updated ${relativeTime(report.updated_at, now)}`);
   else parts.push("Not built yet");
-  if (every) parts.push(`rebuilt ${every}`);
-  return `${parts.join(", ")}.`;
+  if (every) parts.push(report.after_merge ? `rebuilt after each merge and ${every}` : `rebuilt ${every}`);
+  let line = `${parts.join(", ")}.`;
+  if (report.queued_for && !report.running) line += ` A batch merged: rebuilding ${untilLine(report.queued_for, now)}.`;
+  return line;
+}
+
+function untilLine(value, now) {
+  const seconds = Math.round((Date.parse(value) - now) / 1000);
+  if (!Number.isFinite(seconds) || seconds <= 30) return "shortly";
+  const minutes = Math.ceil(seconds / 60);
+  return `in ${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
 // reportFailure says why the last build failed, or "" when it didn't. The

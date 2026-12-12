@@ -604,6 +604,7 @@ func TestLoadConfigReadsReports(t *testing.T) {
       command: [python3, -I, reports/buildmap/buildmap.py, run]
       repository: acme/app
       every: 20m
+      after_merge: true
       dir: reports/build-map
     - name: plain
       command: [./plain.sh]
@@ -617,7 +618,7 @@ func TestLoadConfigReadsReports(t *testing.T) {
 	if len(reports) != 2 {
 		t.Fatalf("reports = %+v", reports)
 	}
-	if got := reports[0]; got.Title != "Build map" || got.Interval() != 20*time.Minute || got.Deadline() != defaultReportTimeout || got.Dir != filepath.Join(directory, "reports/build-map") || got.Repository != "acme/app" {
+	if got := reports[0]; got.Title != "Build map" || got.Interval() != 20*time.Minute || got.Deadline() != defaultReportTimeout || got.Dir != filepath.Join(directory, "reports/build-map") || got.Repository != "acme/app" || !got.AfterMerge {
 		t.Fatalf("build-map = %+v", got)
 	}
 	if got := reports[1]; got.Title != "plain" || got.Interval() != defaultReportEvery || got.Dir != "/var/lib/plain" {

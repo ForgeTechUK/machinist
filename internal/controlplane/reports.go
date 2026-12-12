@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -45,11 +46,14 @@ var reportEnvKeep = []string{"PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"}
 
 // ReportStatus is one report as the web UI sees it.
 type ReportStatus struct {
-	Name       string `json:"name"`
-	Title      string `json:"title"`
-	EverySecs  int    `json:"every_seconds"`
-	Ready      bool   `json:"ready"`
-	Running    bool   `json:"running"`
+	Name      string `json:"name"`
+	Title     string `json:"title"`
+	EverySecs int    `json:"every_seconds"`
+	Ready     bool   `json:"ready"`
+	Running   bool   `json:"running"`
+	// QueuedFor is when a build that was asked for (after a merge) starts.
+	QueuedFor  string `json:"queued_for,omitempty"`
+	AfterMerge bool   `json:"after_merge,omitempty"`
 	StartedAt  string `json:"started_at,omitempty"`
 	FinishedAt string `json:"finished_at,omitempty"`
 	UpdatedAt  string `json:"updated_at,omitempty"`
@@ -76,13 +80,26 @@ type reportTokenSource interface {
 type reports struct {
 	mu      sync.Mutex
 	running map[string]bool
-	wanted  map[string]bool
-	wake    chan struct{}
+	// wanted holds reports asked for, with when to start them.
+	wanted map[string]time.Time
+	wake   chan struct{}
+	// lastMerge is the newest merged batch the merge queue reported, and
+	// when it was last read.
+	lastMerge     int
+	lastMergeRead time.Time
 }
 
 func newReports() *reports {
-	return &reports{running: map[string]bool{}, wanted: map[string]bool{}, wake: make(chan struct{}, 1)}
+	return &reports{running: map[string]bool{}, wanted: map[string]time.Time{}, wake: make(chan struct{}, 1)}
 }
+
+const (
+	// reportMergeRead is how often the merge queue is read for a new merge.
+	reportMergeRead = time.Minute
+	// reportMergeSettle is how long after a merge to rebuild: GitHub's
+	// search, which reports read, takes a little while to see a merge.
+	reportMergeSettle = 2 * time.Minute
+)
 
 func (s *Server) reportConfig(name string) (config.Report, bool) {
 	for _, report := range s.state().config.Server.Reports {
@@ -105,6 +122,7 @@ func (s *Server) runReports(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		now := s.clock()
+		s.watchMerges(ctx, now)
 		for _, report := range s.state().config.Server.Reports {
 			if !s.reports.start(report, now) {
 				continue
@@ -133,7 +151,11 @@ func (r *reports) start(report config.Report, now time.Time) bool {
 	if r.running[report.Name] {
 		return false
 	}
-	if !r.wanted[report.Name] {
+	at, asked := r.wanted[report.Name]
+	if asked && now.Before(at) {
+		return false
+	}
+	if !asked {
 		record, _ := readReportRecord(report.Dir)
 		if !record.FinishedAt.IsZero() && now.Before(record.FinishedAt.Add(report.Interval())) {
 			return false
@@ -153,17 +175,93 @@ func (r *reports) finish(name string) {
 func (r *reports) isRunning(name string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.running[name] || r.wanted[name]
+	return r.running[name]
 }
 
-func (r *reports) ask(name string) {
+// askedFor is when an asked-for build of name starts, if one is waiting.
+func (r *reports) askedFor(name string) (time.Time, bool) {
 	r.mu.Lock()
-	r.wanted[name] = true
+	defer r.mu.Unlock()
+	at, ok := r.wanted[name]
+	return at, ok
+}
+
+func (r *reports) ask(name string) { r.askAt(name, time.Time{}) }
+
+// askAt asks for a build of name no sooner than at. An earlier ask stands.
+func (r *reports) askAt(name string, at time.Time) {
+	r.mu.Lock()
+	if previous, ok := r.wanted[name]; !ok || at.Before(previous) {
+		r.wanted[name] = at
+	}
 	r.mu.Unlock()
 	select {
 	case r.wake <- struct{}{}:
 	default:
 	}
+}
+
+// watchMerges reads the merge queue service, at most once a minute, and asks
+// for an after_merge report's build a little after a new batch merged. The
+// first read only notes where the queue is.
+func (s *Server) watchMerges(ctx context.Context, now time.Time) {
+	var after []string
+	for _, report := range s.state().config.Server.Reports {
+		if report.AfterMerge {
+			after = append(after, report.Name)
+		}
+	}
+	if len(after) == 0 || mergeQueueBase() == "" || now.Sub(s.reports.lastMergeRead) < reportMergeRead {
+		return
+	}
+	s.reports.lastMergeRead = now
+	merged, err := s.latestMergedBatch(ctx)
+	if err != nil {
+		s.logf("machinist: reports: reading the merge queue: %v\n", err)
+		return
+	}
+	previous := s.reports.lastMerge
+	s.reports.lastMerge = merged
+	if previous == 0 || merged <= previous {
+		return
+	}
+	for _, name := range after {
+		s.reports.askAt(name, now.Add(reportMergeSettle))
+	}
+	s.logf("machinist: batch %d merged; rebuilding %s at %s\n", merged, strings.Join(after, ", "), now.Add(reportMergeSettle).UTC().Format(time.RFC3339))
+}
+
+// latestMergedBatch is the number of the newest batch the merge queue
+// service says merged, or 0 when none has.
+func (s *Server) latestMergedBatch(ctx context.Context) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mergeQueueBase()+"/status.json", nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := mergeQueueClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("answered %d", resp.StatusCode)
+	}
+	var view struct {
+		History []struct {
+			N       int    `json:"n"`
+			Outcome string `json:"outcome"`
+		} `json:"history"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, mergeQueueMaxBody)).Decode(&view); err != nil {
+		return 0, err
+	}
+	latest := 0
+	for _, batch := range view.History {
+		if batch.Outcome == "merged" && batch.N > latest {
+			latest = batch.N
+		}
+	}
+	return latest, nil
 }
 
 func (s *Server) clock() time.Time {
@@ -315,9 +413,16 @@ func writeReportRecord(dir string, record reportRecord) error {
 }
 
 func (s *Server) reportStatus(report config.Report) ReportStatus {
-	status := ReportStatus{Name: report.Name, Title: report.Title, EverySecs: int(report.Interval() / time.Second)}
+	status := ReportStatus{Name: report.Name, Title: report.Title, EverySecs: int(report.Interval() / time.Second), AfterMerge: report.AfterMerge}
 	if s.reports != nil {
 		status.Running = s.reports.isRunning(report.Name)
+		if at, ok := s.reports.askedFor(report.Name); ok {
+			if at.After(s.clock()) {
+				status.QueuedFor = at.UTC().Format(time.RFC3339)
+			} else {
+				status.Running = true
+			}
+		}
 	}
 	if _, err := os.Stat(filepath.Join(report.Dir, reportSiteDir, "index.html")); err == nil {
 		status.Ready = true

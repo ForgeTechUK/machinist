@@ -148,6 +148,10 @@ type Report struct {
 	Repository string   `yaml:"repository"`
 	Every      string   `yaml:"every"`
 	Timeout    string   `yaml:"timeout"`
+	// AfterMerge also rebuilds the report shortly after the merge queue
+	// service (MACHINIST_MERGE_QUEUE_URL) lands a batch, so it shows what
+	// merged without waiting for Every.
+	AfterMerge bool `yaml:"after_merge"`
 	// Dir holds the served page (site/), the command's own state (state/)
 	// and the last run's status. The control plane must be able to write it.
 	Dir     string `yaml:"dir"`

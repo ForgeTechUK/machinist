@@ -10,6 +10,9 @@ test("a report says when it was built and how often", () => {
   assert.equal(reportLine({ running: true, ready: false, every_seconds: 60 }, now), "Building for the first time, rebuilt every 1 minute.");
   assert.equal(reportLine({ every_seconds: 7200 }, now), "Not built yet, rebuilt every 2 hours.");
   assert.equal(everyLine(0), "");
+  assert.equal(reportLine({ updated_at: "2026-12-12T18:55:00Z", every_seconds: 1200, after_merge: true }, now), "Updated 5m ago, rebuilt after each merge and every 20 minutes.");
+  assert.equal(reportLine({ updated_at: "2026-12-12T18:55:00Z", every_seconds: 1200, after_merge: true, queued_for: "2026-12-12T19:01:30Z" }, now), "Updated 5m ago, rebuilt after each merge and every 20 minutes. A batch merged: rebuilding in 2 minutes.");
+  assert.equal(reportLine({ updated_at: "2026-12-12T18:55:00Z", every_seconds: 1200, queued_for: "2026-12-12T19:00:10Z" }, now), "Updated 5m ago, rebuilt every 20 minutes. A batch merged: rebuilding shortly.");
 });
 
 test("a failed build says why in one line and that the last good page stays", () => {

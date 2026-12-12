@@ -51,6 +51,7 @@ server:
   #     command: [python3, -I, reports/buildmap.py, run]
   #     repository: owner/repo
   #     every: 20m
+  #     after_merge: true
   #     dir: /var/lib/machinist/reports/build-map
   default_pipeline: default
   run_timeout: 60m
@@ -187,6 +188,7 @@ with when it was last built and a **Rebuild now** button (operators and admins).
 | `repository` | Optional `owner/name`. The command gets a GitHub App installation token for it as `GITHUB_TOKEN` |
 | `every` | How often to rebuild it, at least `1m` (default `30m`) |
 | `timeout` | How long one build may take (default `10m`) |
+| `after_merge` | Also rebuild it two minutes after the merge queue service (`MACHINIST_MERGE_QUEUE_URL`) lands a batch, so it shows what merged without waiting for `every`. The control plane reads the service's `/status.json` once a minute for this |
 | `dir` | Where the report lives: `site/` (served), `state/` (the command's own) and `status.json`. The control plane's user must be able to write it |
 
 The command runs on the control plane leader, one build of a report at a time. It sees only
