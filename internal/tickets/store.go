@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   merged_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, pr_state TEXT, pr_state_at TEXT,
   origin TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '', shipping TEXT,
   merge_gate_decision TEXT NOT NULL DEFAULT '', merge_gate_risk TEXT NOT NULL DEFAULT '', merge_gate_reason TEXT NOT NULL DEFAULT '',
-  steward_retries INTEGER NOT NULL DEFAULT 0, resume_from_step TEXT NOT NULL DEFAULT '', resume_checkpoint_run TEXT NOT NULL DEFAULT '',
+  steward_retries INTEGER NOT NULL DEFAULT 0, resume_from_step TEXT NOT NULL DEFAULT '', resume_checkpoint_run TEXT NOT NULL DEFAULT '', resume_payload TEXT NOT NULL DEFAULT '',
   gate_step TEXT NOT NULL DEFAULT '', gate_message TEXT NOT NULL DEFAULT '', gate_details TEXT NOT NULL DEFAULT '',
   gate_waiting_since TEXT, gate_timeout_at TEXT, gate_decided_by TEXT NOT NULL DEFAULT '', gate_decided_at TEXT,
   gate_decision TEXT NOT NULL DEFAULT '', gate_reason TEXT NOT NULL DEFAULT '', remaining_timeout_ms BIGINT,
@@ -511,6 +511,9 @@ type Claim struct {
 	Ticket          Ticket
 	Entries         []Entry
 	QueuedUpdatedAt time.Time
+	// ResumePayload is the JSON a resume call gave a run that resumes from
+	// a gate (see ResumeGate), or empty.
+	ResumePayload string
 }
 
 type querier interface {
@@ -610,7 +613,7 @@ func openSQLite(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = addColumns(db, "tickets", "resume_from_step TEXT NOT NULL DEFAULT ''", "resume_checkpoint_run TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err = addColumns(db, "tickets", "resume_from_step TEXT NOT NULL DEFAULT ''", "resume_checkpoint_run TEXT NOT NULL DEFAULT ''", "resume_payload TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -1237,7 +1240,7 @@ func (s *Store) AddInput(ctx context.Context, ticketID string, input Input) (Tic
 			return err
 		}
 		if ticket.State == StatePRReady {
-			if _, err = tx.ExecContext(ctx, `UPDATE tickets SET state=?,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',resume_from_step='',resume_checkpoint_run='',updated_at=? WHERE id=?`, StateWorking, stamp(now), ticketID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE tickets SET state=?,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',resume_from_step='',resume_checkpoint_run='',resume_payload='',updated_at=? WHERE id=?`, StateWorking, stamp(now), ticketID); err != nil {
 				return err
 			}
 		} else {
@@ -1601,55 +1604,173 @@ func activeState(state string) bool {
 // ErrInvalidResumeStep when nextStep is empty, or ErrNoCheckpoint when no
 // resumable checkpoint exists.
 func (s *Store) ApproveGate(ctx context.Context, ticketID, by, reason, nextStep string) (Ticket, error) {
-	nextStep = strings.TrimSpace(nextStep)
+	return s.resumeGate(ctx, GateResume{TicketID: ticketID, By: by, Reason: reason, NextStep: nextStep}, func(gateStep string) string {
+		if gateStep == "" {
+			return "Approved gate"
+		}
+		return fmt.Sprintf("Approved gate %q", gateStep)
+	})
+}
+
+// GateResume is a call to resume a job waiting at a gate from a named step.
+type GateResume struct {
+	TicketID string
+	// GateStep is the gate the caller saw the job waiting at. The resume is
+	// refused with ErrGateChanged if the job now waits at another.
+	GateStep string
+	By       string
+	Reason   string
+	NextStep string
+	// Payload is JSON for the resumed run, written to protocol.ResumeFile in
+	// its control directory. Empty means none.
+	Payload string
+}
+
+// ResumeGate resumes a job waiting at r.GateStep from r.NextStep, as
+// ApproveGate does, and keeps r.Payload for every run after it until the
+// next gate is resumed (a wait for model credit is no new resume, so it keeps
+// it) or the job runs again from the start.
+func (s *Store) ResumeGate(ctx context.Context, r GateResume) (Ticket, error) {
+	nextStep := strings.TrimSpace(r.NextStep)
+	return s.resumeGate(ctx, r, func(gateStep string) string {
+		return fmt.Sprintf("Resumed gate %q at step %q", gateStep, nextStep)
+	})
+}
+
+// ErrGateChanged means a job waits at a different gate from the one a call named.
+var ErrGateChanged = errors.New("job is waiting at a different gate")
+
+// checkGate returns ErrNotWaiting unless ticket waits at a gate, and
+// ErrGateChanged unless that gate is gateStep (when gateStep is set).
+func checkGate(ticket Ticket, gateStep string) error {
+	if ticket.State != StateWaiting {
+		return ErrNotWaiting
+	}
+	if gateStep != "" && (ticket.Gate == nil || ticket.Gate.Step != gateStep) {
+		return fmt.Errorf("%w: it was waiting at %q", ErrGateChanged, gateStep)
+	}
+	return nil
+}
+
+func (s *Store) resumeGate(ctx context.Context, r GateResume, describe func(gateStep string) string) (Ticket, error) {
+	nextStep := strings.TrimSpace(r.NextStep)
 	if nextStep == "" {
 		return Ticket{}, ErrInvalidResumeStep
 	}
-	by = strings.TrimSpace(by)
-	reason = strings.TrimSpace(reason)
+	by := strings.TrimSpace(r.By)
+	reason := strings.TrimSpace(r.Reason)
 
 	var updated Ticket
 	err := s.inTx(ctx, func(tx querier) error {
-		ticket, err := s.loadTicketForUpdate(ctx, tx, ticketID)
+		ticket, err := s.loadTicketForUpdate(ctx, tx, r.TicketID)
 		if err != nil {
 			return err
 		}
-		if ticket.State != StateWaiting {
-			return ErrNotWaiting
+		if err = checkGate(ticket, r.GateStep); err != nil {
+			return err
 		}
-		checkpointRunID, _, err := latestCheckpoint(ctx, tx, ticketID)
+		checkpointRunID, _, err := latestCheckpoint(ctx, tx, ticket.ID)
 		if err != nil {
 			return err
 		}
 		now := s.now()
-		comment := "Approved gate."
-		if ticket.Gate != nil && ticket.Gate.Step != "" {
-			comment = fmt.Sprintf("Approved gate %q.", ticket.Gate.Step)
-		}
-		if reason != "" {
-			if ticket.Gate != nil && ticket.Gate.Step != "" {
-				comment = fmt.Sprintf("Approved gate %q: %s", ticket.Gate.Step, reason)
-			} else {
-				comment = "Approved gate: " + reason
+		gateStep := ""
+		payload := any(r.Payload)
+		if ticket.Gate != nil {
+			gateStep = ticket.Gate.Step
+			if _, credit := ticket.Gate.CreditStep(); credit {
+				payload = nil
 			}
 		}
-		if err = insertEntry(ctx, tx, ticketID, EntryComment, by, comment, nil, now); err != nil {
+		comment := describe(gateStep) + "."
+		if reason != "" {
+			comment = describe(gateStep) + ": " + reason
+		}
+		if err = insertEntry(ctx, tx, ticket.ID, EntryComment, by, comment, nil, now); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE tickets SET
-			state=?,resume_from_step=?,resume_checkpoint_run=?,
+			state=?,resume_from_step=?,resume_checkpoint_run=?,resume_payload=COALESCE(?,resume_payload),
 			gate_step='',gate_message='',gate_details='',gate_waiting_since=NULL,gate_timeout_at=NULL,
 			gate_decided_by=?,gate_decided_at=?,gate_decision=?,gate_reason=?,
 			updated_at=? WHERE id=?`,
-			StateWorking, nextStep, checkpointRunID,
+			StateWorking, nextStep, checkpointRunID, payload,
 			by, stamp(now), GateDecisionApproved, reason,
-			stamp(now), ticketID); err != nil {
+			stamp(now), ticket.ID); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM tracker_reports WHERE ticket_id=? AND kind=?`, ticketID, ReportGate); err != nil {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM tracker_reports WHERE ticket_id=? AND kind=?`, ticket.ID, ReportGate); err != nil {
 			return err
 		}
-		updated, err = loadTicket(ctx, tx, ticketID)
+		updated, err = loadTicket(ctx, tx, ticket.ID)
+		return err
+	})
+	return updated, err
+}
+
+// GateEnd is a call to end a job waiting at a gate, done or cancelled.
+type GateEnd struct {
+	TicketID string
+	// GateStep is the gate the caller saw the job waiting at, as in GateResume.
+	GateStep string
+	// State is StateDone, which also records the job's pull request merged,
+	// or StateCancelled.
+	State  string
+	By     string
+	Reason string
+	// Triggers, on a done end, are the job's on_merge jobs to start.
+	Triggers []PendingTrigger
+}
+
+// ErrInvalidGateEnd means a gate was asked to end in a state other than done
+// or cancelled.
+var ErrInvalidGateEnd = errors.New("a gate ends only done or cancelled")
+
+// EndGate ends a job waiting at e.GateStep, recording the decision as
+// approved for done and denied for cancelled.
+func (s *Store) EndGate(ctx context.Context, e GateEnd) (Ticket, error) {
+	if e.State != StateDone && e.State != StateCancelled {
+		return Ticket{}, ErrInvalidGateEnd
+	}
+	by := strings.TrimSpace(e.By)
+	reason := strings.TrimSpace(e.Reason)
+
+	var updated Ticket
+	err := s.inTx(ctx, func(tx querier) error {
+		ticket, err := s.loadTicketForUpdate(ctx, tx, e.TicketID)
+		if err != nil {
+			return err
+		}
+		if err = checkGate(ticket, e.GateStep); err != nil {
+			return err
+		}
+		now := s.now()
+		transition := Transition{State: e.State, Message: fmt.Sprintf("Cancelled by %s.", by)}
+		decision := GateDecisionDenied
+		if e.State == StateDone {
+			transition = Transition{State: StateDone, Message: fmt.Sprintf("Done: %s ended it.", by), Triggers: e.Triggers}
+			if ticket.PRNumber > 0 {
+				transition.MergedAt = &now
+			}
+			decision = GateDecisionApproved
+		}
+		if reason != "" {
+			transition.Message = strings.TrimSuffix(transition.Message, ".") + ": " + reason
+		}
+		if err = cancelQueuedRuns(ctx, tx, ticket.ID, now); err != nil {
+			return err
+		}
+		if err = applyTransition(ctx, tx, ticket, transition, now, true); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE tickets SET gate_decided_by=?,gate_decided_at=?,gate_decision=?,gate_reason=? WHERE id=?`,
+			by, stamp(now), decision, reason, ticket.ID); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM tracker_reports WHERE ticket_id=? AND kind=?`, ticket.ID, ReportGate); err != nil {
+			return err
+		}
+		updated, err = loadTicket(ctx, tx, ticket.ID)
 		return err
 	})
 	return updated, err
@@ -2125,7 +2246,7 @@ func (s *Store) replyAs(ctx context.Context, ticketID, by, kind string, comments
 		// again that it started and how it ends. A pull request that merged or
 		// closed is finished with, so the new run opens and counts its own. An
 		// open one stays, so the new run keeps working on it.
-		if _, err = tx.ExecContext(ctx, `UPDATE tickets SET doctor='',state=?,pr_state=NULL,pr_state_at=NULL,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',steward_retries=0,resume_from_step=?,resume_checkpoint_run=?,gate_step='',gate_message='',gate_details='',gate_waiting_since=NULL,gate_timeout_at=NULL,gate_decided_by='',gate_decided_at=NULL,gate_decision='',gate_reason='',remaining_timeout_ms=NULL,updated_at=? WHERE id=?`, StateWorking, fromStep, checkpointRunID, stamp(now), ticketID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE tickets SET doctor='',state=?,pr_state=NULL,pr_state_at=NULL,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',steward_retries=0,resume_from_step=?,resume_checkpoint_run=?,resume_payload='',gate_step='',gate_message='',gate_details='',gate_waiting_since=NULL,gate_timeout_at=NULL,gate_decided_by='',gate_decided_at=NULL,gate_decision='',gate_reason='',remaining_timeout_ms=NULL,updated_at=? WHERE id=?`, StateWorking, fromStep, checkpointRunID, stamp(now), ticketID); err != nil {
 			return err
 		}
 		if ticket.MergedAt != nil || ticket.PRState == PRMerged || ticket.PRState == PRClosed {
@@ -2532,7 +2653,13 @@ func (s *Store) ClaimRun(ctx context.Context, runner string, harnesses []string,
 			if err != nil {
 				return err
 			}
-			claim = &Claim{Run: run, Ticket: ticket, Entries: entries, QueuedUpdatedAt: before.UpdatedAt}
+			var payload string
+			if run.ResumeFromStep != "" {
+				if err = tx.QueryRowContext(ctx, `SELECT COALESCE(resume_payload,'') FROM tickets WHERE id=?`, candidate.TicketID).Scan(&payload); err != nil {
+					return err
+				}
+			}
+			claim = &Claim{Run: run, Ticket: ticket, Entries: entries, QueuedUpdatedAt: before.UpdatedAt, ResumePayload: payload}
 			return nil
 		})
 		if errors.Is(err, errClaimContended) {

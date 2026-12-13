@@ -91,6 +91,9 @@ type RunRequest struct {
 	// Checkpoint, skips earlier steps, and executes from this step onward.
 	ResumeFromStep string               `json:"resume_from_step,omitempty"`
 	Checkpoint     *protocol.Checkpoint `json:"checkpoint,omitempty"`
+	// Resume is the JSON payload of the call that resumed the job from a
+	// gate, written to protocol.ResumeFile. Empty means none.
+	Resume string `json:"resume,omitempty"`
 }
 
 // RunResult is what one run produced, on either runner type.

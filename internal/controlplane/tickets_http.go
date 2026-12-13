@@ -36,15 +36,22 @@ func (s *Server) writeTicket(w http.ResponseWriter, _ *http.Request, status int,
 }
 
 func writeTicketError(w http.ResponseWriter, err error) {
+	writeError(w, ticketErrorStatus(err), err)
+}
+
+// ticketErrorStatus is the HTTP status for an error a job route returns.
+func ticketErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, sources.ErrInvalidRequest), errors.Is(err, tickets.ErrNoCheckpoint), errors.Is(err, tickets.ErrInvalidResumeStep):
-		writeError(w, http.StatusBadRequest, err)
+	case errors.Is(err, sources.ErrInvalidRequest), errors.Is(err, tickets.ErrNoCheckpoint), errors.Is(err, tickets.ErrInvalidResumeStep),
+		errors.Is(err, tickets.ErrInvalidGateEnd), errors.Is(err, errBadResume):
+		return http.StatusBadRequest
 	case errors.Is(err, tickets.ErrNotFound):
-		writeError(w, http.StatusNotFound, err)
-	case errors.Is(err, tickets.ErrTicketEnded), errors.Is(err, tickets.ErrStillWorking), errors.Is(err, tickets.ErrNotWaiting), errors.Is(err, errGateUnresumable):
-		writeError(w, http.StatusConflict, err)
+		return http.StatusNotFound
+	case errors.Is(err, tickets.ErrTicketEnded), errors.Is(err, tickets.ErrStillWorking), errors.Is(err, tickets.ErrNotWaiting),
+		errors.Is(err, tickets.ErrGateChanged), errors.Is(err, errGateUnresumable):
+		return http.StatusConflict
 	default:
-		writeError(w, http.StatusInternalServerError, err)
+		return http.StatusInternalServerError
 	}
 }
 

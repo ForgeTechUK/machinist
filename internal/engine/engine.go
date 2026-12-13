@@ -587,6 +587,7 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 		GitHubToken:    token,
 		ResumeFromStep: claim.Run.ResumeFromStep,
 		Checkpoint:     checkpoint,
+		Resume:         claim.ResumePayload,
 	}, nil
 }
 
