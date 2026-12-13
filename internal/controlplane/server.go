@@ -60,6 +60,8 @@ type Server struct {
 	backlog *backlogs
 	// reports rebuilds server.reports on their timers.
 	reports *reports
+	// factoryCI holds "Update factory" until the factory's main is green.
+	factoryCI factoryCIGate
 	// credit is each runner's last word on its harnesses' credit, by name.
 	credit sync.Map
 	// linear takes work from Linear, when it is on.
@@ -283,6 +285,7 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 		githubSem:           make(chan struct{}, maxConcurrentGitHubLookups),
 		backlog:             newBacklogs(machinistConfig.Server.Database),
 		reports:             newReports(),
+		factoryCI:           factoryCIGate{reader: client},
 	}
 	if app != nil {
 		server.app = app

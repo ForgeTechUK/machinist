@@ -69,6 +69,7 @@ func TestLoadConfigReadsEveryKeyAndResolvesPaths(t *testing.T) {
   database: data/tickets.db
   factory: factory
   default_preset: maintainer
+  factory_repository: owner/factory
   run_timeout: 15m
   retention_days: 14
   checkpoint_retention_days: 3
@@ -93,6 +94,9 @@ notify:
 	server := loaded.Server
 	if server.Listen != "10.0.0.5:7331" || server.PublicURL != "https://machinist.example.com" || server.DefaultPreset != "maintainer" || server.RunDeadline() != 15*time.Minute {
 		t.Fatalf("server = %+v", server)
+	}
+	if server.FactoryRepository != "owner/factory" {
+		t.Fatalf("factory_repository = %q", server.FactoryRepository)
 	}
 	if server.EffectiveRetentionDays() != 14 || server.BlobRetention() != 14*24*time.Hour {
 		t.Fatalf("retention = (%d, %s)", server.EffectiveRetentionDays(), server.BlobRetention())
@@ -147,6 +151,8 @@ func TestLoadConfigRejectsInvalidValues(t *testing.T) {
 		{"server:\n  checkpoint_retention_days: -1\n", "server.checkpoint_retention_days"},
 		{"server:\n  checkpoint_retention_days: 3651\n", "server.checkpoint_retention_days"},
 		{"server:\n  tls_cert: tls.crt\n", "tls_cert and tls_key"},
+		{"server:\n  factory_repository: factory\n", "server.factory_repository"},
+		{"server:\n  factory_repository: https://github.com/owner/factory\n", "server.factory_repository"},
 		{"server:\n  public_url: machinist.example.com\n", "public_url"},
 		{"server:\n  public_url: ftp://machinist.example.com\n", "public_url"},
 		{"notify:\n  webhook: hooks.slack.com/services/a/b/c\n", "notify.webhook"},

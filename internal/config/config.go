@@ -115,6 +115,10 @@ type Server struct {
 	// plane drops request.json there and shows the updater's status.json.
 	// Machinist never writes the factory files itself.
 	FactoryUpdate string `yaml:"factory_update"`
+	// FactoryRepository is the factory's GitHub repository, owner/name.
+	// "Update factory" installs a commit on its main only once that commit's
+	// CI is green, and refuses to start without it.
+	FactoryRepository string `yaml:"factory_repository"`
 	// Reports are pages the control plane builds on a timer by running a
 	// command from the factory directory, and shows in the web UI.
 	Reports                 []Report `yaml:"reports"`
@@ -696,6 +700,10 @@ func applyServerDefaults(server Server, getenv func(string) string) (Server, err
 	}
 	if (server.TLSCert == "") != (server.TLSKey == "") {
 		return Server{}, errors.New("tls_cert and tls_key must be set together")
+	}
+	server.FactoryRepository = strings.TrimSpace(server.FactoryRepository)
+	if repo := server.FactoryRepository; repo != "" && (!githubRepoPattern.MatchString(repo) || strings.Contains(repo, "..")) {
+		return Server{}, fmt.Errorf("server.factory_repository %q must be owner/name", repo)
 	}
 	if getenv != nil {
 		if envDB := strings.TrimSpace(getenv(DatabaseURLEnv)); envDB != "" {

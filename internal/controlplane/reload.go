@@ -271,6 +271,12 @@ func diffReload(prevCfg config.Config, prevKeyHash [32]byte, prevFac *factory.Fa
 	if nextCfg.Server.Factory != prevCfg.Server.Factory {
 		changed = append(changed, "server.factory")
 	}
+	if nextCfg.Server.FactoryUpdate != prevCfg.Server.FactoryUpdate {
+		changed = append(changed, "server.factory_update")
+	}
+	if nextCfg.Server.FactoryRepository != prevCfg.Server.FactoryRepository {
+		changed = append(changed, "server.factory_repository")
+	}
 	if nextCfg.Server.EffectiveDefaultPipeline() != prevCfg.Server.EffectiveDefaultPipeline() {
 		changed = append(changed, fmt.Sprintf("server.default_pipeline: %s -> %s", prevCfg.Server.EffectiveDefaultPipeline(), nextCfg.Server.EffectiveDefaultPipeline()))
 	}
