@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -232,20 +233,20 @@ printf '{"type":"result","num_turns":1,"total_cost_usd":0.42,"usage":{"input_tok
 		t.Fatalf("result = %+v", result)
 	}
 
-	wantReview := []protocol.Agent{{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"}}
+	// Each agent records what its own invocation spent: agy reports tokens
+	// but no cost, claude both.
+	wantReview := []protocol.Agent{{Name: "review", Harness: "agy", Model: "gemini-4-neon-high", Tokens: new(int64(120))}}
 	wantRevise := []protocol.Agent{
-		{Name: "revise", Harness: "agy", Model: "gemini-4-neon-high"},
-		{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"},
+		{Name: "revise", Harness: "agy", Model: "gemini-4-neon-high", Tokens: new(int64(120))},
+		{Name: "review", Harness: "agy", Model: "gemini-4-neon-high", Tokens: new(int64(120))},
 	}
-	wantPublish := []protocol.Agent{{Name: "publish", Harness: "claude", Model: "opus"}}
-	if !slices.Equal(result.Stages[0].Agents, wantReview) {
-		t.Fatalf("review stage agents = %+v, want %+v", result.Stages[0].Agents, wantReview)
-	}
-	if !slices.Equal(result.Stages[1].Agents, wantRevise) {
-		t.Fatalf("revise stage agents = %+v, want %+v", result.Stages[1].Agents, wantRevise)
-	}
-	if !slices.Equal(result.Stages[2].Agents, wantPublish) {
-		t.Fatalf("publish stage agents = %+v, want %+v", result.Stages[2].Agents, wantPublish)
+	wantPublish := []protocol.Agent{{Name: "publish", Harness: "claude", Model: "opus", Tokens: new(int64(60)), Cost: new(0.42)}}
+	for i, want := range [][]protocol.Agent{wantReview, wantRevise, wantPublish} {
+		if got := result.Stages[i].Agents; !reflect.DeepEqual(got, want) {
+			gotJSON, _ := json.Marshal(got)
+			wantJSON, _ := json.Marshal(want)
+			t.Fatalf("%s stage agents = %s, want %s", result.Stages[i].Name, gotJSON, wantJSON)
+		}
 	}
 	if result.Stages[0].Tokens == nil || *result.Stages[0].Tokens != 120 || !result.Stages[0].CostUnknown {
 		t.Fatalf("review usage = %+v", result.Stages[0])
@@ -299,8 +300,8 @@ printf '{"type":"result","num_turns":1,"total_cost_usd":0.42,"usage":{"input_tok
 	if err := json.Unmarshal(rawUsage, &usage); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(usage.Agents, wantReview) || usage.Tokens != 120 {
-		t.Fatalf("usage.json = %+v", usage)
+	if !reflect.DeepEqual(usage.Agents, wantReview) || usage.Tokens != 120 {
+		t.Fatalf("usage.json = %s", rawUsage)
 	}
 }
 

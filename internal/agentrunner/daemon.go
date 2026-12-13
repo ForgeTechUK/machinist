@@ -335,6 +335,14 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 		// resumes it from the state the last finished step saved.
 		d.sendInterrupted(request.RunID)
 	} else {
+		if ctx.Err() != nil && result.State == runner.StateCancelled {
+			// The runner is stopping and cut this run short. The control
+			// plane resumes its job from the state the last finished step
+			// saved, so make sure it has the latest before the report.
+			if err := d.sendStepCheckpoint(context.WithoutCancel(ctx), request.RunID); err != nil {
+				fmt.Fprintf(d.log, "machinist: send the state after a step of run %s: %v\n", request.RunID, err)
+			}
+		}
 		d.report(ctx, request.RunID, result)
 	}
 	stopLease()

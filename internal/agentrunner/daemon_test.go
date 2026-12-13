@@ -1152,6 +1152,37 @@ func TestDrainLimitStopsTheStepWithoutFailingTheRun(t *testing.T) {
 	}
 }
 
+// A runner stopping with no drain limit cancels the step it is running and
+// reports the run, sending the state its last finished step saved first, so
+// the job resumes from there.
+func TestAStoppingRunnerSendsTheLastStepCheckpointBeforeItsReport(t *testing.T) {
+	plane := newFakeControlPlane(fixtureRun)
+	started, ready := make(chan struct{}), make(chan struct{})
+	var daemon *Daemon
+	daemon, stop := startDaemonWith(t, plane, config.Runner{Slots: 1}, executorFunc(func(ctx context.Context, _ runner.RunRequest) runner.RunResult {
+		<-ready
+		close(started)
+		<-ctx.Done()
+		// The step finished as the runner was told to stop.
+		body, _ := json.Marshal(protocol.Checkpoint{FailedStep: "review"})
+		_ = os.MkdirAll(daemon.runDirectory(fixtureRun), 0o700)
+		_ = os.WriteFile(filepath.Join(daemon.runDirectory(fixtureRun), protocol.StepCheckpointFile), body, 0o600)
+		return runner.RunResult{State: runner.StateCancelled}
+	}))
+	close(ready)
+	<-started
+	stop()
+	waitDone(t, plane)
+	if got := plane.completion(fixtureRun).State; got != "cancelled" {
+		t.Fatalf("state = %s", got)
+	}
+	plane.mu.Lock()
+	defer plane.mu.Unlock()
+	if len(plane.checkpoints) == 0 || plane.checkpoints[len(plane.checkpoints)-1].FailedStep != "review" {
+		t.Fatalf("checkpoints sent before the report = %+v", plane.checkpoints)
+	}
+}
+
 // A runner short of disk polls with the reason, so its runs stay queued.
 func TestDaemonHoldReasonFollowsFreeSpace(t *testing.T) {
 	daemon := &Daemon{config: config.Runner{MinFreeGB: 20}}

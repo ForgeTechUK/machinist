@@ -147,3 +147,38 @@ func TestALostRunResumesFromTheStepAfterItsLastSavedOne(t *testing.T) {
 		t.Fatal("a succeeded run kept its step checkpoint")
 	}
 }
+
+// F42: a runner that stops (a restart, or its drain limit passing) reports
+// the run it cut short as cancelled, with no checkpoint of its own. The job
+// resumes from the step after the last one that finished, as it does when
+// the run loses its lease, not from checkout.
+func TestARunItsRunnerStoppedResumesFromTheStepAfterItsLastSavedOne(t *testing.T) {
+	e := newEngine(t)
+	ticket := newTicket(t, e, "api")
+	stopped := assignRun(t, e)
+	saved := protocol.Checkpoint{FailedStep: "review", HeadSHA: "bbb", ControlFiles: map[string]string{"plan.md": "two\n"}}
+	if err := e.SaveStepCheckpoint(t.Context(), stopped.RunID, saved); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.Complete(t.Context(), stopped.RunID, protocol.Completion{State: tickets.RunCancelled, Error: "step review: run cancelled", FailedStep: "review"}); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := e.Store.Run(t.Context(), stopped.RunID); err != nil || run.Status != tickets.RunInterrupted {
+		t.Fatalf("run = %+v, err = %v", run, err)
+	}
+	if got := state(t, e, ticket.ID); got != tickets.StateWorking {
+		t.Fatalf("state = %s", got)
+	}
+	if err := e.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := e.Assign(t.Context(), "runner-2", []string{"steps"}, nil, false)
+	if err != nil || resumed == nil {
+		t.Fatalf("resumed = %+v, err = %v", resumed, err)
+	}
+	if resumed.ResumeFromStep != "review" || resumed.Checkpoint == nil || resumed.Checkpoint.HeadSHA != "bbb" ||
+		resumed.Checkpoint.ControlFiles["plan.md"] != "two\n" {
+		t.Fatalf("resumed from %q with %+v; want review with the last state saved", resumed.ResumeFromStep, resumed.Checkpoint)
+	}
+}
