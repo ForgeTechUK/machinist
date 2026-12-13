@@ -105,7 +105,8 @@ func captureCheckpoint(workspace Workspace, branch, baseBranch, failedStep strin
 	return cp, nil
 }
 
-// restoreCheckpoint restores control files and applies any saved git commit
+// restoreCheckpoint restores control files (never the factory's own, which
+// this run installed from the live factory) and applies any saved git commit
 // patch and uncommitted worktree diff into workspace.
 func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *protocol.Checkpoint, log *eventLog) error {
 	if checkpoint == nil {
@@ -113,7 +114,9 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 	}
 	restoredFiles := 0
 	for _, name := range slices.Sorted(maps.Keys(checkpoint.ControlFiles)) {
-		if !protocol.ValidControlFilePath(name) {
+		// A checkpoint taken before the factory's files were left out still
+		// holds them; the copies this run installed are the live ones.
+		if !protocol.ValidControlFilePath(name) || protocol.IsFactoryFile(name) {
 			continue
 		}
 		target := filepath.Join(workspace.Control, filepath.FromSlash(name))
@@ -195,7 +198,8 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 
 // readCheckpointControlFiles reads the job's state for a checkpoint: every
 // regular file under control, in any folder, except Machinist's own per-run
-// files (protocol.CheckpointSkipFiles) and hidden ones. A log keeps only its
+// files (protocol.CheckpointSkipFiles), the factory's installed files
+// (protocol.FactoryDirs) and hidden ones. A log keeps only its
 // end (protocol.CheckpointLogTail). Nothing is dropped silently: a file that
 // can't be kept (not text, an unsafe name, unreadable) fails the checkpoint,
 // and the caller's MaxPatchBytes check fails one that is too large.
@@ -222,9 +226,13 @@ func readCheckpointControlFiles(control string, extraFiles ...string) (map[strin
 			return nil
 		}
 		// Python's bytecode cache, written beside a step's scripts, is
-		// rebuilt on demand: a checkpoint never keeps it.
+		// rebuilt on demand, and the factory's own files are installed fresh
+		// for every run: a checkpoint keeps neither.
 		if entry.IsDir() {
 			if entry.Name() == "__pycache__" {
+				return filepath.SkipDir
+			}
+			if filepath.Dir(path) == control && slices.Contains(protocol.FactoryDirs, entry.Name()) {
 				return filepath.SkipDir
 			}
 			return nil

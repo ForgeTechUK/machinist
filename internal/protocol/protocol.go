@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -104,6 +105,20 @@ const StepCheckpointFile = "step-checkpoint.json"
 // steps before it left, whatever the pipeline names them.
 var CheckpointSkipFiles = []string{
 	"usage.json", ShipFile, FinishFile, FailureFile, DoctorFile, BacklogFile, PatchFile,
+}
+
+// FactoryDirs are the control folders Machinist fills from the deployed
+// factory before every run (its agents, prompts and scripts). They are code,
+// not the job's state: a checkpoint never keeps them, and a restore never
+// writes over them, so a resumed step runs the factory that is live now and
+// not the one the job started on.
+var FactoryDirs = []string{"agents", "prompts", "scripts"}
+
+// IsFactoryFile reports whether a control file name (slash-separated) is in
+// one of FactoryDirs.
+func IsFactoryFile(name string) bool {
+	dir, _, nested := strings.Cut(name, "/")
+	return nested && slices.Contains(FactoryDirs, dir)
 }
 
 // CheckpointLogTail is how much of a log (*.log) a checkpoint keeps: its last
