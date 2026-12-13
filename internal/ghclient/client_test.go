@@ -412,3 +412,67 @@ func TestSubprocessSemaphoreCancelsCleanlyWhenFull(t *testing.T) {
 		t.Fatalf("expected timeout error while semaphore full, got: %v", err)
 	}
 }
+
+func TestBranchHeadReadsTheCommitABranchPointsAt(t *testing.T) {
+	github := fakegh.Install(t, "bot")
+	client := New()
+	sha := strings.Repeat("ab", 20)
+	github.SetHead(sha)
+	if got, err := client.BranchHead(t.Context(), "owner/factory", "main"); err != nil || got != sha {
+		t.Fatalf("head = %q, err = %v", got, err)
+	}
+	if calls := github.Calls(); !strings.Contains(calls[len(calls)-1], "repos/owner/factory/commits/main") {
+		t.Fatalf("call = %s", calls[len(calls)-1])
+	}
+	github.FailOn("commits/main", "gh: Not Found (HTTP 404)")
+	if _, err := client.BranchHead(t.Context(), "owner/factory", "main"); !IsNotFound(err) {
+		t.Fatalf("err = %v, want not found", err)
+	}
+	if _, err := client.BranchHead(t.Context(), "owner/factory", "../main"); err == nil {
+		t.Fatal("a bad branch was asked for")
+	}
+}
+
+func TestCommitChecksReadsCheckRunsAndStatuses(t *testing.T) {
+	github := fakegh.Install(t, "bot")
+	client := New()
+	sha := strings.Repeat("cd", 20)
+	if checks, err := client.CommitChecks(t.Context(), "owner/factory", sha); err != nil || len(checks) != 0 {
+		t.Fatalf("checks = %+v, err = %v; want none yet", checks, err)
+	}
+	github.SetCheckRuns([]map[string]any{
+		{"name": "test", "status": "completed", "conclusion": "success", "html_url": "https://ci.example.test/1"},
+		{"name": "lint", "status": "completed", "conclusion": "failure"},
+		{"name": "docs", "status": "completed", "conclusion": "skipped"},
+		{"name": "e2e", "status": "in_progress"},
+		{"name": "flaky", "status": "completed", "conclusion": "timed_out"},
+	})
+	github.SetStatuses([]map[string]any{
+		{"context": "deploy/preview", "state": "pending"},
+		{"context": "license", "state": "success"},
+		{"context": "legacy-ci", "state": "error"},
+	})
+	checks, err := client.CommitChecks(t.Context(), "owner/factory", sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, check := range checks {
+		got[check.Name] = check.State
+	}
+	want := map[string]string{"test": CheckPassed, "lint": CheckFailed, "docs": CheckPassed, "e2e": CheckPending, "flaky": CheckFailed, "deploy/preview": CheckPending, "license": CheckPassed, "legacy-ci": CheckFailed}
+	if len(got) != len(want) {
+		t.Fatalf("checks = %+v", checks)
+	}
+	for name, state := range want {
+		if got[name] != state {
+			t.Fatalf("%s = %q, want %q (checks %+v)", name, got[name], state, checks)
+		}
+	}
+	if checks[0].Link != "https://ci.example.test/1" {
+		t.Fatalf("link = %q", checks[0].Link)
+	}
+	if _, err := client.CommitChecks(t.Context(), "owner/factory", "main"); err == nil {
+		t.Fatal("a branch name was read as a commit")
+	}
+}

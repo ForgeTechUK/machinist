@@ -89,8 +89,10 @@ type TriggerRequest struct {
 type TriggerStarter func(ctx context.Context, request TriggerRequest) (tickets.Ticket, bool, error)
 
 type Options struct {
-	Store      *tickets.Store
-	Factory    *factory.Factory
+	Store   *tickets.Store
+	Factory *factory.Factory
+	// RunTimeout is a run's deadline when its pipeline sets none. Zero means
+	// no deadline.
 	RunTimeout time.Duration
 	Handle     string
 	// AutoMerge reaches every step as MACHINIST_AUTO_MERGE, true or false.

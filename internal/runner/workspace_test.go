@@ -230,6 +230,29 @@ func TestStepTimeoutAndRunTimeout(t *testing.T) {
 	}
 }
 
+// With no run deadline and no step timeout, a step runs until it finishes,
+// and the idle watchdog still stops one that goes quiet.
+func TestAStepWithNoTimeoutRunsUntilItFinishes(t *testing.T) {
+	request := stepsRequest(
+		Step{Name: "long", Run: "sleep 0.3; echo done"},
+		Step{Name: "next", Run: "true"},
+	)
+	request.TimeoutMillis = 0
+	if result, _ := run(t, request); result.State != StateSucceeded || len(result.Stages) != 2 || result.Stages[1].State != string(StateSucceeded) {
+		t.Fatalf("result = %+v", result)
+	}
+	quiet := stepsRequest(Step{Name: "quiet", Run: "echo start; sleep 30", IdleTimeoutMillis: 300})
+	quiet.TimeoutMillis = 0
+	if result, _ := run(t, quiet); result.State != StateTimedOut || !strings.Contains(result.Error, "printing nothing for 300ms") {
+		t.Fatalf("result = %+v", result)
+	}
+	own := stepsRequest(Step{Name: "slow", Run: "echo start; sleep 30", TimeoutMillis: 200})
+	own.TimeoutMillis = 0
+	if result, _ := run(t, own); result.State != StateTimedOut || !strings.Contains(result.Error, "exceeded timeout") {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
 func TestAQuietStepIsStoppedAndABusyOneIsNot(t *testing.T) {
 	quiet := Step{Name: "quiet", Run: "echo start; sleep 30", IdleTimeoutMillis: 300}
 	result, _ := run(t, stepsRequest(quiet))

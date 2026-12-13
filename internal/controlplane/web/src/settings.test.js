@@ -160,13 +160,30 @@ test("groupAgents separates reusable roles, collapses identical prompts, groups 
 });
 
 test("the factory update panel says what the updater is doing and what it did", () => {
+  const view = fields => ({ configured: true, repository: "owner/factory", ...fields });
   assert.equal(factoryUpdateState({ configured: false }), null);
-  assert.deepEqual(factoryUpdateState({ configured: true }), { busy: false, tone: "idle", line: "No update has run from here yet." });
-  assert.equal(factoryUpdateState({ configured: true, pending: { requested_by: "martyn" } }).line, "Update requested by martyn. Waiting for the updater…");
-  assert.equal(factoryUpdateState({ configured: true, status: { state: "running" } }).busy, true);
-  assert.equal(factoryUpdateState({ configured: true, status: { state: "done", sha: "eb0e50bdae65", changed: [] } }).line, "Up to date with main at eb0e50b.");
-  assert.equal(factoryUpdateState({ configured: true, status: { state: "done", sha: "eb0e50bdae65", previous_sha: "fad7637aa", changed: ["factory/a", "factory/b"] } }).line, "Updated fad7637 → eb0e50b: 2 files changed.");
-  const failed = factoryUpdateState({ configured: true, status: { state: "failed", message: "reload failed; restored fad7637" } });
+  assert.deepEqual(factoryUpdateState(view()), { busy: false, tone: "idle", line: "No update has run from here yet." });
+  assert.equal(factoryUpdateState(view({ pending: { requested_by: "martyn" } })).line, "Update requested by martyn. Waiting for the updater…");
+  assert.equal(factoryUpdateState(view({ pending: { requested_by: "martyn", sha: "eb0e50bdae65" } })).line, "Update requested by martyn for main at eb0e50b. Waiting for the updater…");
+  assert.equal(factoryUpdateState(view({ status: { state: "running" } })).busy, true);
+  assert.equal(factoryUpdateState(view({ status: { state: "done", sha: "eb0e50bdae65", changed: [] } })).line, "Up to date with main at eb0e50b.");
+  assert.equal(factoryUpdateState(view({ status: { state: "done", sha: "eb0e50bdae65", previous_sha: "fad7637aa", changed: ["factory/a", "factory/b"] } })).line, "Updated fad7637 → eb0e50b: 2 files changed.");
+  const failed = factoryUpdateState(view({ status: { state: "failed", message: "reload failed; restored fad7637" } }));
   assert.deepEqual(failed, { busy: false, tone: "failed", line: "The last update failed: reload failed; restored fad7637" });
-  assert.equal(factoryUpdateState({ configured: true, pending: {}, status: { state: "done" } }).busy, true, "a waiting request wins over the last result");
+  assert.equal(factoryUpdateState(view({ pending: {}, status: { state: "done" } })).busy, true, "a waiting request wins over the last result");
+});
+
+test("the factory update panel waits for green CI and says why it would not update", () => {
+  const view = fields => ({ configured: true, repository: "owner/factory", status: { state: "done", sha: "fad7637aa", changed: [] }, ...fields });
+  const now = Date.parse("2026-12-13T10:00:00Z");
+  const waiting = factoryUpdateState(view({ ci: { state: "waiting", sha: "eb0e50bdae65", pending: ["e2e", "lint"], until: "2026-12-13T10:27:30Z" } }), now);
+  assert.deepEqual(waiting, { busy: true, tone: "busy", line: "Waiting for CI on main at eb0e50b (e2e, lint still running). It installs once every check passes, or gives up in 28m." });
+  assert.equal(factoryUpdateState(view({ ci: { state: "waiting", sha: "eb0e50bdae65", until: "2026-12-13T10:30:00Z" } }), now).line,
+    "Waiting for CI on main at eb0e50b (no checks have started yet). It installs once every check passes, or gives up in 30m.");
+  const red = factoryUpdateState(view({ ci: { state: "failed", sha: "eb0e50bdae65", failing: ["lint"], message: "CI failed on main at eb0e50b (lint). Fix main, then update the factory again." } }), now);
+  assert.deepEqual(red, { busy: false, tone: "failed", line: "CI failed on main at eb0e50b (lint). Fix main, then update the factory again." });
+  assert.equal(factoryUpdateState(view({ pending: { sha: "eb0e50bdae65" }, ci: { state: "failed", message: "old" } }), now).busy, true, "a request wins over an old refusal");
+  // With no factory repository, CI cannot be checked, so the button stays off.
+  assert.equal(factoryUpdateState({ configured: true }).blocked, true);
+  assert.equal(factoryUpdateState(view()).blocked, undefined);
 });

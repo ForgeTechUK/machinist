@@ -265,7 +265,6 @@ export function GitHubPage({ onSignedOut }) {
               </Fact>
               {(issues.pipeline || issues.preset) && <Fact name="Pipeline"><code>{issues.pipeline || issues.preset}</code></Fact>}
               {issues.poll_seconds > 0 && <Fact name="Poll interval">{pollLabel(issues.poll_seconds)}</Fact>}
-              {issues.max_jobs_per_hour > 0 && <Fact name="Limit">{issues.max_jobs_per_hour} jobs an hour</Fact>}
             </Facts>
           </>
           : <p className="page-note">
@@ -335,7 +334,6 @@ export function LinearPage({ onSignedOut }) {
         </Fact>
         <Fact name="Pipeline"><code>{linear.pipeline || linear.preset}</code></Fact>
         <Fact name="Poll interval">{pollLabel(linear.poll_seconds)}</Fact>
-        <Fact name="Limit">{linear.max_jobs_per_hour} jobs an hour</Fact>
         <Fact name="Sign-in" hint={linear.renews ? "Machinist gets and renews its own access token. The secret is never shown." : "A fixed access token, read from the environment. It is never shown."}><EnvNames names={linear.credential_env} /></Fact>
       </Facts>
       {projects.length > 0 && <section className="settings-section" aria-labelledby="linear-projects-title">
@@ -865,7 +863,9 @@ const factoryUpdatePollMillis = 3000;
 
 // FactoryUpdatePanel is "Update factory": it asks the privileged updater
 // (server.factory_update) to install the factory from main and reload, then
-// shows how it went. It polls only while an update is waiting or running.
+// shows how it went. The control plane asks only for a main commit whose CI
+// is green: it refuses red CI and waits for checks still running. The panel
+// polls only while an update is waiting or running.
 function FactoryUpdatePanel({ onSignedOut, onUpdated }) {
   const [view, setView] = useState(null);
   const [error, setError] = useState("");
@@ -902,6 +902,8 @@ function FactoryUpdatePanel({ onSignedOut, onUpdated }) {
       setError("");
     } catch (failure) {
       if (failure instanceof SignedOutError) return onSignedOut?.();
+      // A refusal for red CI shows on the panel too, so read it again.
+      await load();
       setError(failure.message);
     } finally {
       setAsking(false);
@@ -909,7 +911,8 @@ function FactoryUpdatePanel({ onSignedOut, onUpdated }) {
   }
 
   const status = view.status;
-  const finished = !busy && status && (status.state === "done" || status.state === "failed");
+  const finished = !busy && !view.ci && status && (status.state === "done" || status.state === "failed");
+  const shownError = [error, view.error].find(message => message && message !== view.ci?.message) || "";
   return <section className="settings-section" aria-labelledby="factory-update-title">
     <h2 id="factory-update-title" className="chart-title">Factory</h2>
     <div className={cn("factory-update", `factory-update-${state.tone}`)}>
@@ -922,11 +925,13 @@ function FactoryUpdatePanel({ onSignedOut, onUpdated }) {
           <span>{state.line}</span>
           {finished && status.finished_at && <span className="ticket-meta">{relativeTime(status.finished_at)}</span>}
         </div>
-        <Button size="sm" variant="outline" onClick={requestUpdate} disabled={busy || asking} aria-busy={asking || undefined}>
+        <Button size="sm" variant="outline" onClick={requestUpdate} disabled={busy || asking || state.blocked} aria-busy={asking || undefined}>
           <RefreshCw className={cn("size-4", (busy || asking) && "animate-spin")} aria-hidden="true" />
           Update factory
         </Button>
-        <p className="ticket-meta">Installs the factory from main (a GitHub-verified commit only), then reloads. A reload that fails puts the previous factory back.</p>
+        {state.blocked
+          ? <p className="ticket-meta">Set <code>server.factory_repository</code> to the factory&rsquo;s GitHub repository (<code>owner/name</code>) and run <code>machinist reload</code>, so an update installs main only once its CI is green.</p>
+          : <p className="ticket-meta">Installs main of <code>{view.repository}</code> once its CI is green, waiting for checks still running (a GitHub-verified commit only), then reloads. A reload that fails puts the previous factory back.</p>}
       </div>
       {finished && (status.changed?.length > 0 || status.reload) && <details className="factory-update-details">
         <summary>Details</summary>
@@ -936,7 +941,7 @@ function FactoryUpdatePanel({ onSignedOut, onUpdated }) {
         {status.reload && <pre className="factory-update-reload">{status.reload}</pre>}
       </details>}
     </div>
-    {(error || view.error) && <p className="form-error" role="alert">{error || view.error}</p>}
+    {shownError && <p className="form-error" role="alert">{shownError}</p>}
   </section>;
 }
 

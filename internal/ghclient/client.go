@@ -500,6 +500,126 @@ func (c *Client) Checks(ctx context.Context, repository string, number int) ([]C
 	return nil, err
 }
 
+// The states of a CommitCheck.
+const (
+	CheckPassed  = "pass"
+	CheckFailed  = "fail"
+	CheckPending = "pending"
+)
+
+var (
+	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+)
+
+// BranchHead returns the commit a branch points at.
+func (c *Client) BranchHead(ctx context.Context, repository, branch string) (string, error) {
+	if err := validRepository(repository); err != nil {
+		return "", err
+	}
+	if !branchPattern.MatchString(branch) || strings.Contains(branch, "..") {
+		return "", fmt.Errorf("invalid branch %q", branch)
+	}
+	output, err := c.run(ctx, repository, "read branch head", nil, "api", "--method", "GET", "repos/"+repository+"/commits/"+url.PathEscape(branch))
+	if err != nil {
+		return "", err
+	}
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	if err := decode("read branch head", output, &commit); err != nil {
+		return "", err
+	}
+	if !commitPattern.MatchString(commit.SHA) {
+		return "", &Error{Kind: ErrorMalformed, Operation: "read branch head", Detail: "GitHub named no commit"}
+	}
+	return commit.SHA, nil
+}
+
+// CommitCheck is one CI result on a commit: a check run, such as a GitHub
+// Actions job, or a commit status. State is CheckPassed, CheckFailed or
+// CheckPending.
+type CommitCheck struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Link  string `json:"link,omitempty"`
+}
+
+// CommitChecks lists every check run and commit status on a commit, the
+// latest of each name. A commit CI has not reached yet has none.
+func (c *Client) CommitChecks(ctx context.Context, repository, sha string) ([]CommitCheck, error) {
+	if err := validRepository(repository); err != nil {
+		return nil, err
+	}
+	if !commitPattern.MatchString(sha) {
+		return nil, fmt.Errorf("invalid commit %q", sha)
+	}
+	output, err := c.run(ctx, repository, "read check runs", nil, "api", "--method", "GET", "--paginate", "--slurp", "repos/"+repository+"/commits/"+sha+"/check-runs?per_page=100")
+	if err != nil {
+		return nil, err
+	}
+	var pages []struct {
+		CheckRuns []struct {
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+			HTMLURL    string `json:"html_url"`
+		} `json:"check_runs"`
+	}
+	if err := decode("read check runs", output, &pages); err != nil {
+		return nil, err
+	}
+	checks := []CommitCheck{}
+	for _, page := range pages {
+		for _, run := range page.CheckRuns {
+			checks = append(checks, CommitCheck{Name: run.Name, State: checkRunState(run.Status, run.Conclusion), Link: run.HTMLURL})
+		}
+	}
+	output, err = c.run(ctx, repository, "read commit statuses", nil, "api", "--method", "GET", "repos/"+repository+"/commits/"+sha+"/status")
+	if err != nil {
+		return nil, err
+	}
+	var combined struct {
+		Statuses []struct {
+			Context   string `json:"context"`
+			State     string `json:"state"`
+			TargetURL string `json:"target_url"`
+		} `json:"statuses"`
+	}
+	if err := decode("read commit statuses", output, &combined); err != nil {
+		return nil, err
+	}
+	for _, status := range combined.Statuses {
+		checks = append(checks, CommitCheck{Name: status.Context, State: commitStatusState(status.State), Link: status.TargetURL})
+	}
+	return checks, nil
+}
+
+// checkRunState reads a check run: a neutral or skipped one passes, as it
+// does for a pull request on GitHub.
+func checkRunState(status, conclusion string) string {
+	if status != "completed" {
+		return CheckPending
+	}
+	switch conclusion {
+	case "success", "neutral", "skipped":
+		return CheckPassed
+	default:
+		return CheckFailed
+	}
+}
+
+func commitStatusState(state string) string {
+	switch state {
+	case "success":
+		return CheckPassed
+	case "pending":
+		return CheckPending
+	default:
+		return CheckFailed
+	}
+}
+
 // MergePR merges a pull request and deletes its branch, only if its head is
 // still head. It uses the first of a merge commit, a squash and a rebase that
 // the repository allows, or a merge commit when the settings cannot be read,

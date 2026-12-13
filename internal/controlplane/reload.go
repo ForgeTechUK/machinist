@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
 	"github.com/owainlewis/machinist/internal/engine"
@@ -270,11 +271,17 @@ func diffReload(prevCfg config.Config, prevKeyHash [32]byte, prevFac *factory.Fa
 	if nextCfg.Server.Factory != prevCfg.Server.Factory {
 		changed = append(changed, "server.factory")
 	}
+	if nextCfg.Server.FactoryUpdate != prevCfg.Server.FactoryUpdate {
+		changed = append(changed, "server.factory_update")
+	}
+	if nextCfg.Server.FactoryRepository != prevCfg.Server.FactoryRepository {
+		changed = append(changed, "server.factory_repository")
+	}
 	if nextCfg.Server.EffectiveDefaultPipeline() != prevCfg.Server.EffectiveDefaultPipeline() {
 		changed = append(changed, fmt.Sprintf("server.default_pipeline: %s -> %s", prevCfg.Server.EffectiveDefaultPipeline(), nextCfg.Server.EffectiveDefaultPipeline()))
 	}
 	if nextCfg.Server.RunDeadline() != prevCfg.Server.RunDeadline() {
-		changed = append(changed, fmt.Sprintf("server.run_timeout: %s -> %s", prevCfg.Server.RunDeadline(), nextCfg.Server.RunDeadline()))
+		changed = append(changed, fmt.Sprintf("server.run_timeout: %s -> %s", runDeadlineText(prevCfg.Server.RunDeadline()), runDeadlineText(nextCfg.Server.RunDeadline())))
 	}
 	if nextCfg.Server.EffectiveRetentionDays() != prevCfg.Server.EffectiveRetentionDays() {
 		changed = append(changed, fmt.Sprintf("server.retention_days: %d -> %d", prevCfg.Server.EffectiveRetentionDays(), nextCfg.Server.EffectiveRetentionDays()))
@@ -380,7 +387,6 @@ func linearPollerChanged(prevCfg config.Config, prevActive bool, nextCfg config.
 		effectiveLinearPreset(prevCfg) != effectiveLinearPreset(nextCfg) ||
 		!maps.Equal(prev.Projects, next.Projects) ||
 		!maps.Equal(prev.Teams, next.Teams) ||
-		prev.MaxJobsPerHour != next.MaxJobsPerHour ||
 		prev.Poll != next.Poll ||
 		prev.ClientID != next.ClientID ||
 		prev.ClientSecret != next.ClientSecret ||
@@ -413,9 +419,6 @@ func diffLinear(prevCfg, nextCfg config.Config) string {
 	}
 	if !maps.Equal(prev.Teams, next.Teams) {
 		fields = append(fields, "teams")
-	}
-	if prev.MaxJobsPerHour != next.MaxJobsPerHour {
-		fields = append(fields, "max_jobs_per_hour")
 	}
 	if prev.Poll != next.Poll {
 		fields = append(fields, "poll_interval")
@@ -457,7 +460,6 @@ func githubIssuesPollerChanged(prevCfg config.Config, prevAppHash [32]byte, prev
 		effectiveGitHubIssuesPreset(prevCfg) != effectiveGitHubIssuesPreset(nextCfg) ||
 		!slices.Equal(effectiveGitHubIssuesRepositories(prevCfg), effectiveGitHubIssuesRepositories(nextCfg)) ||
 		prev.PollInterval() != next.PollInterval() ||
-		prev.EffectiveMaxJobsPerHour() != next.EffectiveMaxJobsPerHour() ||
 		prev.Token != next.Token
 }
 
@@ -490,9 +492,6 @@ func diffGitHubIssues(prevCfg, nextCfg config.Config) string {
 	}
 	if prev.PollInterval() != next.PollInterval() {
 		fields = append(fields, "poll_seconds")
-	}
-	if prev.EffectiveMaxJobsPerHour() != next.EffectiveMaxJobsPerHour() {
-		fields = append(fields, "max_jobs_per_hour")
 	}
 	if len(fields) == 0 {
 		return ""
@@ -674,4 +673,12 @@ func sortedUnionKeys[V any](a, b map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// runDeadlineText is a run_timeout as reload reports it: zero is none.
+func runDeadlineText(deadline time.Duration) string {
+	if deadline <= 0 {
+		return "none"
+	}
+	return deadline.String()
 }

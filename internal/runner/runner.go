@@ -39,8 +39,10 @@ const (
 
 // Command is one process to start: a step's shell command, or a test's program.
 type Command struct {
-	Name    string
-	Args    []string
+	Name string
+	Args []string
+	// Timeout stops the process once it has run this long. Zero means no
+	// limit.
 	Timeout time.Duration
 	// IdleTimeout stops the process once it has printed nothing for this
 	// long. Zero means no idle limit.
@@ -246,10 +248,16 @@ func Execute(ctx context.Context, options Options) (result Result, returnErr err
 }
 
 func supervise(ctx context.Context, process *os.Process, processOwner string, timeout, idleTimeout time.Duration, lastOutput *atomic.Int64, processResult <-chan processWait, inputResult <-chan error, streamErrors <-chan error, streamsDone <-chan struct{}, closeInput, closeStreams func(), outputWriters ...io.Writer) (State, int, error) {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	timeoutAt := time.Now().Add(timeout)
-	setOutputDeadline(timeoutAt, outputWriters...)
+	// A zero timeout leaves timedOut nil and timeoutAt zero: no limit.
+	var timedOut <-chan time.Time
+	var timeoutAt time.Time
+	if timeout > 0 {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		timedOut = timer.C
+		timeoutAt = time.Now().Add(timeout)
+		setOutputDeadline(timeoutAt, outputWriters...)
+	}
 	inputDone := false
 	var inputErr error
 	// abort stops the process immediately, releases every pipe, and returns the
@@ -340,7 +348,7 @@ func supervise(ctx context.Context, process *os.Process, processOwner string, ti
 				return StateFailed, 1, fmt.Errorf("cancel cleanup failed: %w", waited.err)
 			}
 			return StateCancelled, 130, errors.New("run cancelled")
-		case <-timer.C:
+		case <-timedOut:
 			waited := stop()
 			_ = awaitInput(inputResult, inputDone, inputErr)
 			awaitAbortedStreams(streamsDone)
@@ -405,8 +413,10 @@ func setOutputDeadline(deadline time.Time, writers ...io.Writer) {
 	}
 }
 
+// earlierDeadline is the earlier of two deadlines, where a zero first means
+// none.
 func earlierDeadline(first, second time.Time) time.Time {
-	if first.Before(second) {
+	if !first.IsZero() && first.Before(second) {
 		return first
 	}
 	return second

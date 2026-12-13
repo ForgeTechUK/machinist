@@ -59,8 +59,8 @@ func TestGitHubIssuesPollerWiringAndValidation(t *testing.T) {
 	if !slices.Equal(poller.Rules.Repositories, []string{"owner/alpha", "owner/beta"}) || poller.Rules.Preset != "default" || !poller.Rules.CaseInsensitiveUsers {
 		t.Fatalf("rules = %+v", poller.Rules)
 	}
-	if poller.Interval != 60*time.Second || poller.MaxJobsPerHour != 10 {
-		t.Fatalf("interval=%s cap=%d", poller.Interval, poller.MaxJobsPerHour)
+	if poller.Interval != 60*time.Second {
+		t.Fatalf("interval=%s", poller.Interval)
 	}
 
 	// Explicit subset of github.repositories.
@@ -124,13 +124,12 @@ func TestLeaderSupervisorRunsGitHubIssuesPoller(t *testing.T) {
 	}
 	stub := &stubGitHubTracker{}
 	srv.githubIssues = &sources.Poller{
-		Tracker:        stub,
-		Rules:          sources.TrackerRules{AllowedUsers: []string{"alice"}, CaseInsensitiveUsers: true, Preset: "default", Repositories: cfg.GitHub.Repositories},
-		Intake:         srv.intake,
-		Store:          store,
-		Interval:       20 * time.Millisecond,
-		MaxJobsPerHour: 10,
-		Log:            io.Discard,
+		Tracker:  stub,
+		Rules:    sources.TrackerRules{AllowedUsers: []string{"alice"}, CaseInsensitiveUsers: true, Preset: "default", Repositories: cfg.GitHub.Repositories},
+		Intake:   srv.intake,
+		Store:    store,
+		Interval: 20 * time.Millisecond,
+		Log:      io.Discard,
 	}
 	srv.leaderCfg = leaderConfig{
 		holderID:        "cp_gh_issues",
@@ -185,7 +184,6 @@ github:
 github_issues:
   allowed_users: [alice]
   poll_seconds: 30
-  max_jobs_per_hour: 8
 `)
 	status, res, errMsg := rf.postReload(t, rf.token)
 	if status != http.StatusOK {
@@ -195,7 +193,7 @@ github_issues:
 		t.Fatalf("changed = %v, want github_issues: enabled", res.Changed)
 	}
 	poller := rf.server.state().githubIssues
-	if poller == nil || poller.Interval != 30*time.Second || poller.MaxJobsPerHour != 8 || !slices.Equal(poller.Rules.Repositories, []string{"owner/alpha", "owner/beta"}) {
+	if poller == nil || poller.Interval != 30*time.Second || !slices.Equal(poller.Rules.Repositories, []string{"owner/alpha", "owner/beta"}) {
 		t.Fatalf("reloaded githubIssues poller = %+v", poller)
 	}
 
@@ -218,17 +216,16 @@ github_issues:
   allowed_users: [alice, bob]
   repositories: [owner/beta]
   poll_seconds: 45
-  max_jobs_per_hour: 12
 `)
 	status, res, errMsg = rf.postReload(t, rf.token)
 	if status != http.StatusOK {
 		t.Fatalf("update reload failed: %d %q", status, errMsg)
 	}
-	if !slices.Contains(res.Changed, "github_issues: updated (label, allowed_users, repositories, poll_seconds, max_jobs_per_hour)") {
+	if !slices.Contains(res.Changed, "github_issues: updated (label, allowed_users, repositories, poll_seconds)") {
 		t.Fatalf("changed = %v", res.Changed)
 	}
 	poller = rf.server.state().githubIssues
-	if poller == nil || poller.Interval != 45*time.Second || poller.MaxJobsPerHour != 12 || !slices.Equal(poller.Rules.Repositories, []string{"owner/beta"}) {
+	if poller == nil || poller.Interval != 45*time.Second || !slices.Equal(poller.Rules.Repositories, []string{"owner/beta"}) {
 		t.Fatalf("updated githubIssues poller = %+v", poller)
 	}
 

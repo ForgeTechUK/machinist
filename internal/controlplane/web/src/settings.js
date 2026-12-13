@@ -160,17 +160,33 @@ export function factoryUpdateLine(updates = []) {
 }
 
 // factoryUpdateState reads Settings → Pipelines' "Update factory" panel
-// (GET /api/v1/factory/update): whether an update is waiting or running, and
-// one line on the last one. Null when no updater is set up.
-export function factoryUpdateState(view) {
+// (GET /api/v1/factory/update): whether an update is waiting for CI, for the
+// updater or running, and one line on the last one. blocked is set when no
+// factory repository is configured, so CI cannot be checked and the button
+// stays off. Null when no updater is set up.
+export function factoryUpdateState(view, now = Date.now()) {
   if (!view?.configured) return null;
+  const state = factoryUpdateProgress(view, now);
+  return view.repository ? state : { ...state, blocked: true };
+}
+
+function factoryUpdateProgress(view, now) {
   const short = sha => (sha || "").slice(0, 7);
   const status = view.status;
+  const ci = view.ci;
   if (view.pending) {
     const who = view.pending.requested_by ? ` by ${view.pending.requested_by}` : "";
-    return { busy: true, tone: "busy", line: `Update requested${who}. Waiting for the updater…` };
+    const at = view.pending.sha ? ` for main at ${short(view.pending.sha)}` : "";
+    return { busy: true, tone: "busy", line: `Update requested${who}${at}. Waiting for the updater…` };
   }
   if (status?.state === "running") return { busy: true, tone: "busy", line: "Updating the factory from main…" };
+  if (ci?.state === "waiting") {
+    const running = ci.pending?.length ? ` (${ci.pending.join(", ")} still running)` : " (no checks have started yet)";
+    const left = durationShort(Math.ceil((Date.parse(ci.until) - now) / 60000) * 60000);
+    const giveUp = left ? `, or gives up in ${left}` : "";
+    return { busy: true, tone: "busy", line: `Waiting for CI on main at ${short(ci.sha)}${running}. It installs once every check passes${giveUp}.` };
+  }
+  if (ci?.state === "failed") return { busy: false, tone: "failed", line: ci.message || `CI failed on main at ${short(ci.sha)}.` };
   if (status?.state === "failed") {
     return { busy: false, tone: "failed", line: `The last update failed${status.message ? `: ${status.message}` : "."}` };
   }

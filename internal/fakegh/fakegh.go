@@ -128,6 +128,9 @@ case "$method $endpoint" in
   number=$(printf %%s "$endpoint" | sed -n 's/.*pulls\/\([0-9]*\)\/reviews.*/\1/p')
   show "$dir/reviews-$number" '[[]]';;
 "GET repos/"*"/branches/"*) show "$dir/branch" '{"protected":true}';;
+"GET repos/"*"/commits/"*"/check-runs"*) printf '['; show "$dir/check-runs" '{"total_count":0,"check_runs":[]}'; printf ']';;
+"GET repos/"*"/commits/"*"/status") show "$dir/statuses" '{"state":"pending","statuses":[]}';;
+"GET repos/"*"/commits/"*) show "$dir/head" '{"sha":"0000000000000000000000000000000000000000"}';;
 "GET repos/"*"/issues/"*)
   number=${endpoint##*/}
   if [ "$(cat "$dir/issue-$number" 2>/dev/null)" = missing ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
@@ -334,6 +337,26 @@ func (g *GitHub) SetChecks(checks []map[string]string) {
 func (g *GitHub) SetNoChecks() {
 	g.t.Helper()
 	g.writeText("checks", "none")
+}
+
+// SetHead sets the commit any branch points at, for gh api repos/R/commits/B.
+func (g *GitHub) SetHead(sha string) {
+	g.t.Helper()
+	g.write("head", map[string]string{"sha": sha})
+}
+
+// SetCheckRuns sets the check runs on every commit, as GitHub lists them:
+// each has a name, a status and, once completed, a conclusion.
+func (g *GitHub) SetCheckRuns(runs []map[string]any) {
+	g.t.Helper()
+	g.write("check-runs", map[string]any{"total_count": len(runs), "check_runs": runs})
+}
+
+// SetStatuses sets the commit statuses on every commit: each has a context
+// and a state.
+func (g *GitHub) SetStatuses(statuses []map[string]any) {
+	g.t.Helper()
+	g.write("statuses", map[string]any{"statuses": statuses})
 }
 
 // Merged returns the PRs that were merged.

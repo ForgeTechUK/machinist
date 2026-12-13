@@ -326,6 +326,45 @@ func TestPostGateRunSucceededWithQueuedInputGetsFullTimeout(t *testing.T) {
 		}
 	})
 
+	t.Run("no timeout at all", func(t *testing.T) {
+		e := newEngine(t)
+		e.RunTimeout = 0
+		e.Factory = &factory.Factory{Presets: map[string]factory.Preset{
+			"default": {
+				Name: "default",
+				Steps: []runner.Step{
+					{Name: "checkout", Run: "checkout.sh"},
+					{Name: "approve-spec", Gate: &runner.Gate{Message: "Build?"}},
+					{Name: "implement", Run: "implement.sh"},
+				},
+			},
+		}}
+		now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+		e.now = func() time.Time { return now }
+		e.Store.SetClock(func() time.Time { return now })
+
+		ticket := newTicket(t, e, "api")
+		req1 := assignRun(t, e)
+		if req1.TimeoutMillis != 0 {
+			t.Fatalf("req1.TimeoutMillis = %d, want no deadline", req1.TimeoutMillis)
+		}
+		now = now.Add(5 * time.Hour)
+		if err := e.Complete(t.Context(), req1.RunID, protocol.Completion{
+			State:      tickets.RunWaiting,
+			GateStep:   "approve-spec",
+			Checkpoint: &protocol.Checkpoint{FailedStep: "approve-spec", HeadSHA: "abc123"},
+		}); err != nil {
+			t.Fatalf("Complete(RunWaiting): %v", err)
+		}
+		if _, err := e.Store.ApproveGate(t.Context(), ticket.ID, "alice", "", "implement"); err != nil {
+			t.Fatalf("ApproveGate: %v", err)
+		}
+		req2 := assignRun(t, e)
+		if req2.TimeoutMillis != 0 || req2.ResumeFromStep != "implement" {
+			t.Fatalf("req2 = timeout %d, resume %q; want no deadline, resume implement", req2.TimeoutMillis, req2.ResumeFromStep)
+		}
+	})
+
 	t.Run("interrupted post-gate run preserves remaining timeout", func(t *testing.T) {
 		e := newEngine(t)
 		e.Factory = &factory.Factory{Presets: map[string]factory.Preset{

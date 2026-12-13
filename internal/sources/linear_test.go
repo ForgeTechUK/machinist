@@ -321,14 +321,13 @@ func newPolling(t *testing.T) *polling {
 	t.Cleanup(server.Close)
 	p := &polling{linear: fake, store: intake.Store, now: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), log: &bytes.Buffer{}}
 	p.poller = &Poller{
-		Tracker:        &Linear{Token: "lin_oauth_token", AppUserID: appUser, Endpoint: server.URL, Client: server.Client()},
-		Rules:          TrackerRules{AllowedUsers: []string{"owain"}, Preset: "default", Teams: map[string]string{"ENG": "owner/repo"}},
-		Intake:         intake,
-		Store:          intake.Store,
-		Interval:       time.Minute,
-		MaxJobsPerHour: 20,
-		Log:            p.log,
-		now:            func() time.Time { return p.now },
+		Tracker:  &Linear{Token: "lin_oauth_token", AppUserID: appUser, Endpoint: server.URL, Client: server.Client()},
+		Rules:    TrackerRules{AllowedUsers: []string{"owain"}, Preset: "default", Teams: map[string]string{"ENG": "owner/repo"}},
+		Intake:   intake,
+		Store:    intake.Store,
+		Interval: time.Minute,
+		Log:      p.log,
+		now:      func() time.Time { return p.now },
 	}
 	intake.Store.SetClock(func() time.Time { return p.now })
 	return p
@@ -397,7 +396,7 @@ func TestAnAssignmentStartsOneJob(t *testing.T) {
 	p.linear.issues[0].UpdatedAt = p.now
 	p.linear.mu.Unlock()
 	p.poll(t)
-	restarted := &Poller{Tracker: p.poller.Tracker, Rules: p.poller.Rules, Intake: p.poller.Intake, Store: p.store, Interval: time.Minute, MaxJobsPerHour: 20, now: p.poller.now}
+	restarted := &Poller{Tracker: p.poller.Tracker, Rules: p.poller.Rules, Intake: p.poller.Intake, Store: p.store, Interval: time.Minute, now: p.poller.now}
 	if err := restarted.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -584,38 +583,15 @@ func TestTheActorIsWhoMadeTheLatestAssignment(t *testing.T) {
 	}
 }
 
-func TestTheHourlyCapHoldsAnAssignmentForALaterPoll(t *testing.T) {
+// Every assignment a poll finds starts in that poll: nothing caps how many
+// jobs a tracker starts.
+func TestSameTimestampAssignmentsAllStartInOnePoll(t *testing.T) {
 	p := newPolling(t)
-	p.poller.MaxJobsPerHour = 1
-	p.poll(t)
-	p.now = p.now.Add(time.Minute)
-	p.linear.assign("first", "ENG", "owain", p.now)
-	p.linear.assign("second", "ENG", "owain", p.now.Add(time.Second))
-	p.poll(t)
-	if listed := p.tickets(t); len(listed) != 1 {
-		t.Fatalf("tickets = %+v", listed)
-	}
-	p.now = p.now.Add(time.Hour)
-	p.poll(t)
-	if listed := p.tickets(t); len(listed) != 2 {
-		t.Fatalf("the held assignment did not start: %+v", listed)
-	}
-}
-
-func TestSameTimestampAssignmentsWaitPastTheHourlyCap(t *testing.T) {
-	p := newPolling(t)
-	p.poller.MaxJobsPerHour = 1
 	p.poll(t)
 	p.now = p.now.Add(time.Minute)
 	shared := p.now
 	p.linear.delegate("first", "ENG", "owain", shared)
 	p.linear.delegate("second", "ENG", "owain", shared)
-	p.poll(t)
-	if listed := p.tickets(t); len(listed) != 1 {
-		t.Fatalf("poll 1 tickets = %+v, want 1", listed)
-	}
-
-	p.now = p.now.Add(time.Hour)
 	p.poll(t)
 	listed := p.tickets(t)
 	titles := map[string]bool{}
@@ -623,7 +599,7 @@ func TestSameTimestampAssignmentsWaitPastTheHourlyCap(t *testing.T) {
 		titles[ticket.Title] = true
 	}
 	if len(listed) != 2 || !titles["Fix first"] || !titles["Fix second"] {
-		t.Fatalf("poll 2 tickets = %+v, want both same-timestamp assignments started once", listed)
+		t.Fatalf("poll 1 tickets = %+v, want both same-timestamp assignments started once", listed)
 	}
 	for _, id := range []string{"first", "second"} {
 		if comments := p.linear.comments[id]; len(comments) != 1 || comments[0] != acknowledgement {
@@ -638,7 +614,7 @@ func TestSameTimestampAssignmentsWaitPastTheHourlyCap(t *testing.T) {
 	}
 	p.poll(t)
 	if listed := p.tickets(t); len(listed) != 2 {
-		t.Fatalf("poll 3 tickets = %+v, want 2", listed)
+		t.Fatalf("poll 2 tickets = %+v, want 2", listed)
 	}
 	var lastAssignedQuery string
 	for _, query := range p.linear.queries {
@@ -653,7 +629,6 @@ func TestSameTimestampAssignmentsWaitPastTheHourlyCap(t *testing.T) {
 
 func TestATransientErrorDoesNotSkipSameTimestampAssignments(t *testing.T) {
 	p := newPolling(t)
-	p.poller.MaxJobsPerHour = 2
 	p.poll(t)
 	p.now = p.now.Add(time.Minute)
 	shared := p.now
@@ -705,7 +680,6 @@ func TestATransientErrorDoesNotSkipSameTimestampAssignments(t *testing.T) {
 
 func TestSameTimestampUnroutedAssignmentDoesNotDuplicateCommentOnRetry(t *testing.T) {
 	p := newPolling(t)
-	p.poller.MaxJobsPerHour = 1
 	p.poll(t)
 	p.now = p.now.Add(time.Minute)
 	p.linear.delegate("busy", "ENG", "owain", p.now)
@@ -716,12 +690,21 @@ func TestSameTimestampUnroutedAssignmentDoesNotDuplicateCommentOnRetry(t *testin
 
 	// Add a routable issue and an unrouted issue at the exact same timestamp.
 	// fakeLinear reverses same-timestamp issues, so "lost" is processed first
-	// and "ready" is deferred by the hourly cap.
+	// and "ready" fails on a transient error, holding the cursor.
 	p.now = p.now.Add(time.Minute)
 	shared := p.now
 	p.linear.delegate("ready", "ENG", "owain", shared)
 	p.linear.delegate("lost", "OPS", "owain", shared)
-	p.poll(t)
+	pollCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	basePresets := p.poller.Intake.Presets
+	p.poller.Intake.Presets = func(name string) (factory.Preset, bool) {
+		cancel()
+		return basePresets(name)
+	}
+	if err := p.poller.Poll(pollCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("poll 1 err = %v, want context.Canceled", err)
+	}
 	if listed := p.tickets(t); len(listed) != 1 {
 		t.Fatalf("poll 1 tickets = %+v, want 1", listed)
 	}
@@ -729,7 +712,7 @@ func TestSameTimestampUnroutedAssignmentDoesNotDuplicateCommentOnRetry(t *testin
 		t.Fatalf("poll 1 unrouted comments = %q, want 1", comments)
 	}
 
-	p.now = p.now.Add(time.Hour)
+	p.poller.Intake.Presets = basePresets
 	p.poll(t)
 	if listed := p.tickets(t); len(listed) != 2 {
 		t.Fatalf("poll 2 tickets = %+v, want 2", listed)
@@ -1240,27 +1223,6 @@ func TestRepliesAtTheSameMomentGoIntoOneRun(t *testing.T) {
 	log := tickets.RenderLog(entries)
 	if strings.Count(log, "The checkout page.") != 1 || strings.Count(log, "And the cart.") != 1 || strings.Contains(log, "before the job") {
 		t.Fatalf("log:\n%s", log)
-	}
-}
-
-func TestRepliesWaitPastTheHourlyCap(t *testing.T) {
-	p := newPolling(t)
-	job := p.started(t)
-	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone, Message: "Which page?"}); err != nil {
-		t.Fatal(err)
-	}
-	p.poll(t)
-	p.poller.MaxJobsPerHour = 1
-	p.now = p.now.Add(time.Minute)
-	p.linear.reply("a1", "owain", "The checkout page.", p.now)
-	p.poll(t)
-	if got := p.state(t, job.ID); got != tickets.StateDone {
-		t.Fatalf("a reply ran past the cap: %q", got)
-	}
-	p.now = p.now.Add(time.Hour)
-	p.poll(t)
-	if got := p.state(t, job.ID); got != tickets.StateWorking {
-		t.Fatalf("the reply was lost: %q", got)
 	}
 }
 

@@ -45,6 +45,7 @@ server:
   database: .machinist/tickets.db
   factory: factory
   # factory_update: /var/lib/machinist/factory-update
+  # factory_repository: owner/factory
   # reports:
   #   - name: build-map
   #     title: Build map
@@ -54,7 +55,7 @@ server:
   #     after_merge: true
   #     dir: /var/lib/machinist/reports/build-map
   default_pipeline: default
-  run_timeout: 60m
+  # run_timeout: 4h
   # retention_days: 30
   # checkpoint_retention_days: 7
   # quiet_automations: [dispatch]
@@ -75,7 +76,6 @@ github:
 #   # pipeline: default
 #   # in_progress_label: in-progress
 #   # poll_seconds: 60
-#   # max_jobs_per_hour: 10
 
 # notify:
 #   webhook: https://hooks.slack.com/services/...
@@ -89,9 +89,10 @@ github:
 | `database` | SQLite file path (default `.machinist/tickets.db`) or a PostgreSQL URL (`postgres://` or `postgresql://`). Overridden by the `DATABASE_URL` environment variable. Back this up |
 | `factory` | The factory directory |
 | `factory_update` | Optional spool directory shared with a privileged factory updater. When set, Settings → Pipelines shows **Update factory**. See [Updating the factory from the UI](#updating-the-factory-from-the-ui) |
+| `factory_repository` | The factory's GitHub repository, `owner/name`. **Update factory** installs a commit on its `main` only once that commit's CI is green, and stays off until this is set |
 | `reports` | Optional pages the control plane rebuilds on a timer and shows in the web UI. See [Reports](#reports) |
 | `default_pipeline` | The pipeline a job uses when it names none (legacy alias: `default_preset`). Cannot declare required [pipeline inputs](factory.md#pipeline-inputs) (inputs with no `default:`) |
-| `run_timeout` | The deadline for one run, when its pipeline sets none |
+| `run_timeout` | Optional deadline for one run, when its pipeline sets no `timeout`. Unset (the default), a run has no deadline: it lasts until its steps finish. A step that prints nothing for its `idle_timeout` is still stopped, and a job that runs out of model credit waits at a credit gate instead of failing. See [Time limits](factory.md#time-limits) |
 | `retention_days` | Days to keep finished run activity events, saved patches, and progress rows for inactive tickets (`1` to `3650`, default `30`). Pruned hourly on the control plane leader while preserving tickets, runs, stages, and active jobs (`working`, `waiting`, `pr_ready`) |
 | `checkpoint_retention_days` | Days to keep workspace checkpoints for terminal/non-waiting tickets (`1` to `3650`, default `7`). Superseded checkpoints are also cleaned up immediately when a ticket finishes, cancels, or a newer run succeeds; active `waiting` gates and resumable active jobs are never pruned |
 | `quiet_automations`, `quiet_after` | Automations whose `done` jobs are deleted once they have been done for `quiet_after` (default `20m`), so a frequent automation doesn't fill the jobs board. Failed and cancelled jobs stay, and so does each automation's newest job |
@@ -112,7 +113,6 @@ github:
 | `github_issues.pipeline` | Optional pipeline for GitHub Issues jobs (legacy alias: `github_issues.preset`). Defaults to `server.default_pipeline`. Cannot declare required [pipeline inputs](factory.md#pipeline-inputs) (inputs with no `default:`) |
 | `github_issues.in_progress_label` | Optional label added while Machinist is actively working on an issue and removed when the job returns, fails, or finishes |
 | `github_issues.poll_seconds` | How often Machinist polls GitHub Issues, in seconds. Minimum `10`, defaults to `60` |
-| `github_issues.max_jobs_per_hour` | Maximum number of jobs GitHub Issues can start per hour. Defaults to `10` |
 | `linear.*` | Start jobs from Linear issues. Off unless `linear.projects` or `linear.teams` is set. See [Linear](linear.md) |
 | `notify.webhook` | Optional HTTP or HTTPS URL (overridden by `NOTIFY_WEBHOOK_URL`) that gets one JSON `POST` when a job pauses at an approval gate (`waiting`), needs a person on a pull request, or fails. Sends a Slack-compatible `text` field plus `ticket_id`, `title`, `repo`, `state`, `created_by`, and `url` (when `server.public_url` is set). Gate alerts include the pipeline's static `gate.message` and job URL; `gate.details`, prompts, and agent output are never sent |
 
@@ -159,16 +159,31 @@ the control plane (root, a deploy user), `server.factory_update` lets an admin s
 install from Settings → Pipelines. The control plane never writes the factory itself: it
 only drops a request in the spool directory and shows what the updater reports.
 
-- **The request.** `POST /api/v1/factory/update` (full operator token) writes
-  `request.json` atomically: `{"ref": "main", "requested_by": "...", "requested_at": "<RFC 3339>"}`.
-  It answers `409` while a request is waiting or the last status is `running`.
+- **Green CI first.** With `server.factory_repository` set, a press of **Update factory**
+  reads the commit at the head of that repository's `main` and the CI on it: every GitHub
+  check run and commit status. The checks are read with the control plane's GitHub access
+  (the GitHub App, which must be installed on the factory repository, or `GH_TOKEN`).
+  - All green (passed, neutral or skipped): it drops the request for that commit.
+  - Any failed (including cancelled or timed out): it answers `409` naming the failing
+    checks, and the panel shows them. Nothing is requested.
+  - Some still running, or none reported yet: it answers `202` and waits, reading the
+    checks every 30 seconds for up to 30 minutes. The panel shows which checks are still
+    running. Once they all pass it drops the request by itself; if one fails, or they have
+    not finished in 30 minutes, it gives up and says so. A control plane restart forgets a
+    wait; press the button again.
+- **The request.** The control plane writes `request.json` atomically:
+  `{"ref": "main", "sha": "<the green commit>", "requested_by": "...", "requested_at": "<RFC 3339>"}`.
+  `POST /api/v1/factory/update` (full operator token) answers `409` while a request is waiting,
+  the last status is `running`, or a wait for CI is under way.
 - **The updater** (yours; for example a systemd `.path` unit on `request.json`) takes the
-  request, installs the factory, runs `machinist reload`, and puts the previous factory back
-  if the reload fails.
+  request, installs the factory at `sha` (not whatever `main` has moved on to since),
+  runs `machinist reload`, and puts the previous factory back if the reload fails.
 - **The status.** The updater writes `status.json`, atomically:
   `{"state": "running" | "done" | "failed", "sha", "previous_sha", "changed": [paths], "message", "reload", "requested_by", "started_at", "finished_at"}`.
-  `GET /api/v1/factory/update` returns `{configured, pending, status, error}`, and the page
-  shows it, polling while an update is waiting or running.
+  `GET /api/v1/factory/update` returns `{configured, repository, ci, pending, status, error}`,
+  where `ci` is a wait for CI (`state: waiting`, with the `pending` checks and `until`) or why
+  the last press asked for nothing (`state: failed`, with the `failing` checks and a
+  `message`). The page shows it, polling while an update is waiting or running.
 
 The spool must be writable by the control plane's user and readable by the updater; nothing
 in it is a secret.

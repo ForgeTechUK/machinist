@@ -60,6 +60,8 @@ type Server struct {
 	backlog *backlogs
 	// reports rebuilds server.reports on their timers.
 	reports *reports
+	// factoryCI holds "Update factory" until the factory's main is green.
+	factoryCI factoryCIGate
 	// credit is each runner's last word on its harnesses' credit, by name.
 	credit sync.Map
 	// linear takes work from Linear, when it is on.
@@ -283,6 +285,7 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 		githubSem:           make(chan struct{}, maxConcurrentGitHubLookups),
 		backlog:             newBacklogs(machinistConfig.Server.Database),
 		reports:             newReports(),
+		factoryCI:           factoryCIGate{reader: client},
 	}
 	if app != nil {
 		server.app = app
@@ -377,14 +380,13 @@ func linearPoller(ctx context.Context, machinistConfig config.Config, loaded *fa
 		tracker.Credentials = &sources.LinearCredentials{ClientID: linear.ClientID, ClientSecret: linear.ClientSecret}
 	}
 	return &sources.Poller{
-		Tracker:        tracker,
-		Rules:          sources.TrackerRules{AllowedUsers: linear.AllowedUsers, Preset: preset, Projects: linear.Projects, Teams: linear.Teams},
-		Intake:         intake,
-		Store:          store,
-		Interval:       linear.Poll,
-		MaxJobsPerHour: linear.MaxJobsPerHour,
-		PublicURL:      machinistConfig.Server.PublicURL,
-		Log:            log,
+		Tracker:   tracker,
+		Rules:     sources.TrackerRules{AllowedUsers: linear.AllowedUsers, Preset: preset, Projects: linear.Projects, Teams: linear.Teams},
+		Intake:    intake,
+		Store:     store,
+		Interval:  linear.Poll,
+		PublicURL: machinistConfig.Server.PublicURL,
+		Log:       log,
 	}, nil
 }
 
@@ -455,12 +457,11 @@ func githubIssuesPoller(machinistConfig config.Config, loaded *factory.Factory, 
 			Preset:               preset,
 			Repositories:         watched,
 		},
-		Intake:         intake,
-		Store:          store,
-		Interval:       ghIssues.PollInterval(),
-		MaxJobsPerHour: ghIssues.EffectiveMaxJobsPerHour(),
-		PublicURL:      machinistConfig.Server.PublicURL,
-		Log:            log,
+		Intake:    intake,
+		Store:     store,
+		Interval:  ghIssues.PollInterval(),
+		PublicURL: machinistConfig.Server.PublicURL,
+		Log:       log,
 	}, nil
 }
 

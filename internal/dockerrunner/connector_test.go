@@ -299,6 +299,36 @@ func (f *fakeProc) Kill() error {
 }
 func (f *fakeProc) Stderr() string { return f.stderr }
 
+// A run with no deadline, and no App token that would set one, keeps its
+// container for as long as the steps take.
+func TestExecuteWithNoTimeoutLetsTheContainerFinish(t *testing.T) {
+	c := Connector{
+		Config:         fixtureConfig(),
+		getenv:         func(k string) string { return map[string]string{"GH_TOKEN": "tok"}[k] },
+		setupAllowance: time.Millisecond,
+		startContainer: func(_ []string, args ...string) (containerProcess, error) {
+			var exchangeDir string
+			for i := 0; i < len(args)-1; i++ {
+				if args[i] == "-v" && strings.HasSuffix(args[i+1], ":/exchange:rw") {
+					exchangeDir = strings.TrimSuffix(args[i+1], ":/exchange:rw")
+				}
+			}
+			return &fakeProc{
+				waitFn: func() error {
+					time.Sleep(100 * time.Millisecond)
+					res, _ := json.Marshal(runner.RunResult{State: runner.StateSucceeded})
+					return os.WriteFile(filepath.Join(exchangeDir, "result.json"), res, 0o600)
+				},
+			}, nil
+		},
+	}
+	request := fixtureRequest()
+	request.TimeoutMillis = 0
+	if result := c.Execute(t.Context(), request, t.TempDir()); result.State != runner.StateSucceeded {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
 func TestExecuteStreamsEventsLiveWhileContainerRuns(t *testing.T) {
 	dataDir := t.TempDir()
 	release := make(chan struct{})

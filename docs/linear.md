@@ -127,7 +127,6 @@ linear:
 | `projects` | Linear project, by name or ID, to repository. Names match in any case. Each repository must be in `github.repositories` or **Settings → Projects** |
 | `teams` | Linear team key to repository, for issues whose project is not in `projects`. Each repository must be in `github.repositories` or **Settings → Projects** |
 | `poll_interval` | Time between polls. Defaults to `60s`, and must be at least `10s` |
-| `max_jobs_per_hour` | The most jobs Linear can start in any hour. Defaults to 20 |
 
 Set `projects`, `teams` or both. Startup stops if only one of `LINEAR_CLIENT_ID` and
 `LINEAR_CLIENT_SECRET` is set, if no credentials are set, if `app_user_id` or
@@ -139,7 +138,7 @@ pipeline does not exist, or if the pipeline declares required inputs with no `de
 1. If you just added or changed `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET` in the
    environment, restart the control plane so it reads them. Once the credentials are loaded,
    future edits to the `linear` section in `config.yaml` (`projects`, `teams`, `allowed_users`,
-   `pipeline`, `poll_interval`, `max_jobs_per_hour`) apply live with `machinist reload` without a
+   `pipeline`, `poll_interval`) apply live with `machinist reload` without a
    restart. Open **Settings → Linear** in the web app. It should say **On** and list your teams.
 2. In Linear, make a small test issue in a connected team, such as "Add a sentence to the
    README saying hello". Delegate or assign it to Machinist.
@@ -230,7 +229,6 @@ Each of these happens once per job. If a write to Linear fails, the next poll tr
   assignment.
 - Who delegated or assigned the issue is read from the issue's history. One by anyone outside
   `allowed_users`, or by someone Machinist cannot find, is ignored and logged.
-- Past `max_jobs_per_hour`, an assignment waits and is picked up by a later poll.
 - When Linear fails or rate-limits a poll, the wait doubles each time, up to five minutes,
   and goes back to `poll_interval` once a poll succeeds.
 

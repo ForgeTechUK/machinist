@@ -157,7 +157,8 @@ permissions, and Machinist's request fails with the `422` above.
   call, so a step may run longer than an hour. `GH_TOKEN` itself is fixed when a process
   starts: a script that calls GitHub for more than an hour should read the file each time.
 - Docker and Kubernetes runs keep the token they started with, so there the whole run must
-  fit in an hour. Those runners fail a run whose timeout is longer, before it starts.
+  fit in an hour. Those runners fail a run whose timeout is longer, before it starts, and
+  give a run with no timeout the token's hour as its deadline.
 - The key is the one long-lived secret left. Anyone who has it can make tokens for every
   repository the app is installed on. Keep it readable only by the control plane's user.
   If it leaks, generate a new one in the app's settings and delete the old one.

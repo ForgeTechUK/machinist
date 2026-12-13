@@ -76,7 +76,7 @@ test("Settings: a new install opens on the overview, each page has a route, and 
       ],
     });
     if (url === "/api/v1/settings/linear") return reply(200, linear
-      ? { enabled: true, app_user_id: "app-1", allowed_users: ["alice@example.com"], preset: "default", teams: [], poll_seconds: 60, max_jobs_per_hour: 10, credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"], renews: true, docs: "https://example.com/linear.md#set-it-up" }
+      ? { enabled: true, app_user_id: "app-1", allowed_users: ["alice@example.com"], preset: "default", teams: [], poll_seconds: 60, credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"], renews: true, docs: "https://example.com/linear.md#set-it-up" }
       : { enabled: false, allowed_users: [], teams: [], credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"], renews: true, docs: "https://example.com/linear.md#set-it-up" });
     if (url === "/api/v1/tokens" && (!options.method || options.method === "GET")) return reply(200, { tokens });
     if (url === "/api/v1/tokens" && options.method === "POST") {
@@ -967,7 +967,6 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
             repositories: ["owner/app", "owner/docs"],
             preset: "default",
             poll_seconds: 60,
-            max_jobs_per_hour: 10,
             docs: "https://example.com/github-issues.md#set-it-up",
           }
         : {
@@ -988,7 +987,6 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
           projects: [{ project: "Machinist", repo: "owner/app" }],
           teams: [],
           poll_seconds: 60,
-          max_jobs_per_hour: 20,
           credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"],
           renews: true,
           docs: "https://example.com/linear.md#set-it-up",
@@ -1002,7 +1000,6 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
         projects: [{ project: "Machinist", repo: "owner/app" }],
         teams: [{ team: "ENG", repo: "owner/eng" }],
         poll_seconds: 60,
-        max_jobs_per_hour: 20,
         credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"],
         renews: true,
         docs: "https://example.com/linear.md#set-it-up",
@@ -1075,7 +1072,7 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
   assert.match(issuesSection(), /Allowed users.*alice.*bob/);
   assert.match(issuesSection(), /Pipeline.*default/);
   assert.match(issuesSection(), /Poll interval.*Every 1m/);
-  assert.match(issuesSection(), /Limit.*10 jobs an hour/);
+  assert.doesNotMatch(issuesSection(), /jobs an hour/);
 
   githubIssuesEnabled = false;
   await go("#/settings/overview");
@@ -1145,6 +1142,90 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
   assert.match(triggerInspector, /Target pipeline.*deploy/);
   assert.match(triggerInspector, /Variables.*env.*staging.*region.*us-east/);
   assert.doesNotMatch(triggerInspector, /No command or script details available/);
+});
+
+test("Settings: Update factory waits for green CI on main and says why it would not update", { timeout: 30000 }, async context => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/#/settings/pipelines" });
+  const previous = new Map();
+  for (const name of ["window", "document", "navigator", "localStorage", "Event", "MouseEvent", "HTMLElement", "getComputedStyle", "fetch", "IS_REACT_ACT_ENVIRONMENT"]) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    if (name in dom.window) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: dom.window[name] });
+  }
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  const red = "CI failed on main at eb0e50b (lint). Fix main, then update the factory again.";
+  let view = { configured: true, repository: "owner/factory", status: { state: "done", sha: "fad7637aa", changed: [], finished_at: "2026-12-13T09:00:00Z" } };
+  let answer = null;
+  let posts = 0;
+
+  globalThis.fetch = async (url, options = {}) => {
+    if (url === "/api/v1/auth/status") return reply(200, { authenticated: true, methods: [], token_signin_enabled: true });
+    if (url === "/api/v1/me") return reply(200, { auth_method: "token", role: "admin", version: "v1.0.0", token_name: "alice" });
+    if (url === "/api/v1/repositories") return reply(200, { repositories: ["owner/app"], name: "alice" });
+    if (url === "/api/v1/runners") return reply(200, { runners: [], queue: { waiting: 0 } });
+    if (url === "/api/v1/setup") return reply(200, { ready: true, checks: [check("GitHub", true)], projects: [] });
+    if (url === "/api/v1/pipelines") return reply(200, { pipelines: [{ name: "default", description: "Default.", steps: [{ name: "work", run: "work.sh", agents: [] }] }] });
+    if (url === "/api/v1/agents") return reply(200, { agents: [] });
+    if (url === "/api/v1/factory/update" && options.method === "POST") {
+      posts++;
+      return answer();
+    }
+    if (url === "/api/v1/factory/update") return reply(200, view);
+    return reply(404, { error: `no route ${url}` });
+  };
+
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  let root;
+  context.after(async () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    await act(async () => root?.unmount());
+    await server.close();
+    dom.window.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+  root = (await server.ssrLoadModule("/src/main.jsx")).appRoot;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const go = async hash => act(async () => {
+    window.location.hash = hash;
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  });
+  const panel = () => document.querySelector('[aria-labelledby="factory-update-title"]');
+  const button = () => [...panel().querySelectorAll("button")].find(element => element.textContent.includes("Update factory"));
+
+  await eventually(() => assert.match(panel()?.textContent || "", /Up to date with main at fad7637/));
+  assert.match(panel().textContent, /Installs main of owner\/factory once its CI is green/);
+  assert.equal(button().disabled, false);
+
+  // Red CI: the press is refused and the panel names the failing check, once.
+  answer = () => {
+    view = { ...view, ci: { state: "failed", sha: "eb0e50bdae65", failing: ["lint"], message: red, since: "2026-12-13T10:00:00Z" } };
+    return reply(409, { error: red });
+  };
+  await act(async () => button().click());
+  await eventually(() => assert.match(panel().querySelector('[role="status"]').textContent, /CI failed on main at eb0e50b \(lint\)/));
+  assert.equal(panel().querySelector('[role="alert"]'), null, "the refusal is not said twice");
+  assert.equal(button().disabled, false, "a refusal leaves the button for the next try");
+
+  // Checks still running: the panel waits, and the button is off meanwhile.
+  answer = () => {
+    view = { ...view, ci: { state: "waiting", sha: "eb0e50bdae65", pending: ["e2e"], since: "2026-12-13T10:01:00Z", until: new Date(Date.now() + 30 * 60000).toISOString() } };
+    return reply(202, view);
+  };
+  await act(async () => button().click());
+  await eventually(() => assert.match(panel().textContent, /Waiting for CI on main at eb0e50b \(e2e still running\)\. It installs once every check passes, or gives up in 30m/));
+  assert.equal(button().disabled, true);
+  assert.equal(posts, 2);
+
+  // With no factory repository, the button stays off and says what to set.
+  view = { configured: true };
+  await go("#/settings/github");
+  await go("#/settings/pipelines");
+  await eventually(() => assert.match(panel()?.textContent || "", /server\.factory_repository/));
+  assert.equal(button().disabled, true);
 });
 
 async function type(selector, value) {

@@ -1,6 +1,7 @@
 package kuberunner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -402,6 +403,50 @@ func TestARunLongerThanItsAppTokenStartsNothing(t *testing.T) {
 	request.GitHubToken = ""
 	if result := c.Execute(t.Context(), request, t.TempDir()); result.State != runner.StateSucceeded {
 		t.Fatalf("without a run token: result = %+v", result)
+	}
+}
+
+// A run with no deadline makes a Job with none, unless it carries a GitHub
+// App token: then the token's life is the Job's deadline.
+func TestARunWithNoTimeoutMakesAJobWithNoDeadline(t *testing.T) {
+	for _, test := range []struct {
+		token string
+		want  any
+	}{
+		{"", nil},
+		{"ghs_run_token", float64((time.Hour + setupAllowance).Seconds())},
+	} {
+		c := Connector{Config: configuration()}
+		deleted := false
+		fakeCluster(&c, &deleted, true, func(context.Context) error { return nil })
+		base := c.run
+		var job map[string]any
+		c.run = func(ctx context.Context, input io.Reader, limit int, args ...string) ([]byte, error) {
+			if args[0] == "create" && input != nil {
+				body, err := io.ReadAll(input)
+				if err != nil {
+					return nil, err
+				}
+				var object map[string]any
+				if json.Unmarshal(body, &object) == nil && object["kind"] == "Job" {
+					job = object
+				}
+				input = bytes.NewReader(body)
+			}
+			return base(ctx, input, limit, args...)
+		}
+		request := fixtureRequest()
+		request.GitHubToken = test.token
+		request.TimeoutMillis = 0
+		if result := c.Execute(t.Context(), request, t.TempDir()); result.State != runner.StateSucceeded {
+			t.Fatalf("token %q: result = %+v", test.token, result)
+		}
+		if job == nil {
+			t.Fatalf("token %q: no Job was created", test.token)
+		}
+		if got := job["spec"].(map[string]any)["activeDeadlineSeconds"]; got != test.want {
+			t.Fatalf("token %q: activeDeadlineSeconds = %v, want %v", test.token, got, test.want)
+		}
 	}
 }
 
