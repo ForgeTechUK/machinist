@@ -48,7 +48,7 @@ func (s *Server) resumeGateCall(w http.ResponseWriter, r *http.Request, tokenNam
 	actorID, actorName := s.actorInfo(r, tokenName)
 	refuse := func(status int, err error) {
 		s.audit(r, "gate.resume", actorID, actorName, id, "refused", slog.String("reason", err.Error()))
-		fmt.Fprintf(s.log, "machinist: job %s: %s's resume call refused: %v\n", id, tokenName, err)
+		fmt.Fprintf(s.log, "machinist: job %q: %s's resume call refused: %v\n", id, tokenName, err)
 		writeError(w, status, err)
 	}
 	if !hasBearerHeader(r) {

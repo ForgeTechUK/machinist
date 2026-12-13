@@ -1745,18 +1745,19 @@ func (s *Store) EndGate(ctx context.Context, e GateEnd) (Ticket, error) {
 			return err
 		}
 		now := s.now()
-		transition := Transition{State: e.State, Message: fmt.Sprintf("Cancelled by %s.", by)}
-		decision := GateDecisionDenied
+		transition := Transition{State: e.State}
+		decision, message := GateDecisionDenied, "Cancelled by "+by
 		if e.State == StateDone {
-			transition = Transition{State: StateDone, Message: fmt.Sprintf("Done: %s ended it.", by), Triggers: e.Triggers}
+			decision, message = GateDecisionApproved, "Done: "+by+" ended it"
+			transition.Triggers = e.Triggers
 			if ticket.PRNumber > 0 {
 				transition.MergedAt = &now
 			}
-			decision = GateDecisionApproved
 		}
 		if reason != "" {
-			transition.Message = strings.TrimSuffix(transition.Message, ".") + ": " + reason
+			message += ": " + reason
 		}
+		transition.Message = message + "."
 		if err = cancelQueuedRuns(ctx, tx, ticket.ID, now); err != nil {
 			return err
 		}
