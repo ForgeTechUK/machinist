@@ -9,11 +9,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
 	defaultRunnerData  = StateDir + "/runner"
 	defaultRunnerToken = StateDir + "/runner.token"
+	// DefaultDrainTimeout is how long a stopping runner waits for its running
+	// steps. systemd's TimeoutStopSec must be longer (docs/runners.md).
+	DefaultDrainTimeout = 30 * time.Minute
+	// DefaultMinFreeGB is the free space the runner keeps before it claims a run.
+	DefaultMinFreeGB = 20
 )
 
 var (
@@ -60,6 +66,13 @@ type Runner struct {
 	TokenFile     string `yaml:"token_file"`
 	DataDirectory string `yaml:"data_directory"`
 	Slots         int    `yaml:"slots"`
+	// DrainTimeout is how long a runner told to stop (SIGTERM) waits for its
+	// running steps, while it claims no new run. A step still running then is
+	// stopped, and its run resumes from that step on the next start. Default 30m.
+	DrainTimeout time.Duration `yaml:"drain_timeout"`
+	// MinFreeGB is the free space the data directory's filesystem must have
+	// for the runner to claim a run. Default 20.
+	MinFreeGB int `yaml:"min_free_gb"`
 	// Reduce lowers the slots the runner takes work for while every harness
 	// it names is out of credit on this machine, so the free harness (such as
 	// pi on a local GPU) isn't queued behind. Work already running carries on.
@@ -149,6 +162,18 @@ func applyRunnerDefaults(runner Runner) (Runner, error) {
 	}
 	if runner.Slots < 0 {
 		return Runner{}, errors.New("slots must be positive")
+	}
+	if runner.DrainTimeout < 0 {
+		return Runner{}, errors.New("drain_timeout must not be negative")
+	}
+	if runner.DrainTimeout == 0 {
+		runner.DrainTimeout = DefaultDrainTimeout
+	}
+	if runner.MinFreeGB < 0 {
+		return Runner{}, errors.New("min_free_gb must not be negative")
+	}
+	if runner.MinFreeGB == 0 {
+		runner.MinFreeGB = DefaultMinFreeGB
 	}
 	if runner.Reduce.Slots < 0 || runner.Reduce.Slots > runner.Slots {
 		return Runner{}, errors.New("reduce.slots must be between 1 and slots")

@@ -23,6 +23,31 @@ func TestPollReturnsNoContentWithoutWork(t *testing.T) {
 	}
 }
 
+// A runner that holds its work, such as on a full disk, is given no run, and
+// the fleet shows why.
+func TestPollWithAHoldLeavesTheRunQueued(t *testing.T) {
+	f := newFixture(t)
+	if _, _, err := f.store.CreateTicket(t.Context(), tickets.NewTicket{Source: "api", Repo: "owner/repo", Title: "T", Body: "Do it", Agent: "default", CreatedBy: "alice", SourceKey: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.engine.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	poll := protocol.PollRequest{Harnesses: []string{protocol.StepsHarness}, Hold: "not enough free disk"}
+	response, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, poll)
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("held poll = %d: %s", response.StatusCode, body)
+	}
+	_, body = f.call(t, http.MethodGet, "/api/v1/runners", f.token, nil)
+	if !strings.Contains(string(body), `"hold":"not enough free disk"`) {
+		t.Fatalf("runners = %s", body)
+	}
+	poll.Hold = ""
+	if response, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, poll); response.StatusCode != http.StatusOK {
+		t.Fatalf("poll after the hold = %d: %s", response.StatusCode, body)
+	}
+}
+
 func TestPollRecordsRunnerAndNamesRunAfterToken(t *testing.T) {
 	f := newFixture(t)
 	run := f.queueRun(t)

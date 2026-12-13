@@ -15,8 +15,11 @@ EnvironmentFile=/etc/machinist/runner.env
 ExecStart=/usr/local/bin/machinist runner start
 Restart=always
 RestartSec=5s
-# If the runner crashes, stop the agents it started.
-KillMode=control-group
+# On a stop, SIGTERM goes to the runner alone: it takes no new runs and waits up
+# to drain_timeout (30m by default) for running steps. TimeoutStopSec must be
+# longer than that. Whatever is left then, or after a crash, is killed.
+KillMode=mixed
+TimeoutStopSec=35m
 
 [Install]
 WantedBy=multi-user.target
