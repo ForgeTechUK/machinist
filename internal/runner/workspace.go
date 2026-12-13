@@ -233,7 +233,11 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		checkoutIdx = stepIndex(request.Steps, "checkout")
 	}
 	restored := false
-	deadline := time.Now().Add(time.Duration(request.TimeoutMillis) * time.Millisecond)
+	// A run has a deadline only when its pipeline or the server sets one.
+	var deadline time.Time
+	if request.TimeoutMillis > 0 {
+		deadline = time.Now().Add(time.Duration(request.TimeoutMillis) * time.Millisecond)
+	}
 	for index, step := range request.Steps {
 		if resumeIdx >= 0 && index < resumeIdx && index != checkoutIdx {
 			results[index].Outcome = protocol.StageOutcomeResumed
@@ -341,7 +345,7 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		stderr := &lastLine{}
 		refreshing, stopRefreshing := context.WithCancel(ctx)
 		go keeper.keepFresh(refreshing)
-		result, err := runStep(ctx, request, step, workspace, dataDirectory, log, time.Until(deadline), stderr)
+		result, err := runStep(ctx, request, step, workspace, dataDirectory, log, deadline, stderr)
 		stopRefreshing()
 		if result.State == "" {
 			result.State = StateFailed
@@ -460,11 +464,12 @@ func runOnFailure(ctx context.Context, request RunRequest, workspace Workspace, 
 	if err := os.WriteFile(filepath.Join(workspace.Control, protocol.FailureFile), body, 0o600); err != nil {
 		return nil
 	}
-	remaining := time.Duration(hook.TimeoutMillis) * time.Millisecond
-	if remaining <= 0 {
-		remaining = defaultOnFailureTimeout
+	if hook.TimeoutMillis <= 0 {
+		hook.TimeoutMillis = defaultOnFailureTimeout.Milliseconds()
 	}
-	if _, err := runStep(ctx, request, hook, workspace, dataDirectory, log, remaining, io.Discard); err != nil {
+	// The hook runs after the run's own time is spent, so it keeps its own
+	// limit and not the run's deadline.
+	if _, err := runStep(ctx, request, hook, workspace, dataDirectory, log, time.Time{}, io.Discard); err != nil {
 		_ = log.appendOutput("stderr", []byte("on_failure: "+err.Error()+"\n"))
 	}
 	return leftDoctor(workspace.Control)
@@ -638,19 +643,28 @@ func stepOverrideEnvironment(base []string, step Step) []string {
 	return env
 }
 
-func runStep(ctx context.Context, request RunRequest, step Step, workspace Workspace, dataDirectory string, log *eventLog, remaining time.Duration, stderr io.Writer) (Result, error) {
-	if remaining <= 0 {
-		return Result{State: StateTimedOut}, errors.New("the run timed out before this step started")
+// runStep runs one command step. Its time limit is the earlier of its own
+// timeout and the run's deadline; with neither (a zero deadline means the run
+// has none) it runs until it finishes. The idle watchdog applies either way.
+func runStep(ctx context.Context, request RunRequest, step Step, workspace Workspace, dataDirectory string, log *eventLog, deadline time.Time, stderr io.Writer) (Result, error) {
+	var timeout time.Duration
+	if !deadline.IsZero() {
+		timeout = time.Until(deadline)
+		if timeout <= 0 {
+			return Result{State: StateTimedOut}, errors.New("the run timed out before this step started")
+		}
 	}
-	timeout := remaining
 	if step.TimeoutMillis > 0 {
-		timeout = min(timeout, time.Duration(step.TimeoutMillis)*time.Millisecond)
+		own := time.Duration(step.TimeoutMillis) * time.Millisecond
+		if timeout == 0 || own < timeout {
+			timeout = own
+		}
 	}
 	idle := DefaultIdleTimeout
 	if step.IdleTimeoutMillis > 0 {
 		idle = time.Duration(step.IdleTimeoutMillis) * time.Millisecond
 	}
-	if idle >= timeout {
+	if timeout > 0 && idle >= timeout {
 		idle = 0
 	}
 	if err := log.append("step.started", "", "name="+step.Name); err != nil {

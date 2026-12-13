@@ -576,6 +576,13 @@ func TestExecuteCancellationInterruptsBlockedOutputPipe(t *testing.T) {
 	assertBlockedOutputStops(t, ctx, time.Minute, StateCancelled, 130)
 }
 
+// A command with no timeout is still stopped when its run is cancelled.
+func TestExecuteWithNoTimeoutStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	assertBlockedOutputStops(t, ctx, 0, StateCancelled, 130)
+}
+
 func TestExecuteTimeoutReturnsWhenOutputWriterBlocks(t *testing.T) {
 	assertBlockingWriterStops(t, context.Background(), 100*time.Millisecond, StateTimedOut, 124)
 }

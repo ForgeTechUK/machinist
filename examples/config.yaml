@@ -6,7 +6,9 @@ server:
   database: .machinist/tickets.db
   factory: factory
   default_pipeline: default
-  run_timeout: 60m
+  # A run has no deadline unless its pipeline sets timeout:, or this does.
+  # A step that prints nothing for its idle_timeout (15m) is still stopped.
+  # run_timeout: 4h
   # tls_cert: /etc/machinist/tls.crt
   # tls_key: /etc/machinist/tls.key
 

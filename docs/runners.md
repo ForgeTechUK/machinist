@@ -121,7 +121,7 @@ Every Docker run starts a fresh container with:
 
 Step output and progress stream live to the control plane as `events.jsonl` is written inside
 the run's mounted exchange directory, just like the local runner. Cancelling a job or hitting
-the run timeout runs `docker rm -f` so no orphan container remains.
+the run's deadline, when it has one, runs `docker rm -f` so no orphan container remains.
 
 Docker runners do not support `login: true`.
 

@@ -421,14 +421,18 @@ func (c Connector) Execute(ctx context.Context, request runner.RunRequest, dataD
 	if err := cfg.Validate(); err != nil {
 		return failure(err)
 	}
+	// Zero means the run has no deadline.
 	timeout := time.Duration(request.TimeoutMillis) * time.Millisecond
-	if timeout <= 0 {
-		timeout = time.Hour
-	}
 	// A container cannot ask the control plane for a new GitHub App token
-	// between steps, so the token it starts with must last the whole run.
-	if request.GitHubToken != "" && timeout > githubapp.TokenLifetime {
-		return failure(fmt.Errorf("the run timeout of %s is longer than the one GitHub App token a Docker run keeps, which lasts %s; set the preset's timeout or run_timeout to %s or less", timeout, githubapp.TokenLifetime, githubapp.TokenLifetime))
+	// between steps, so the token it starts with must last the whole run: a
+	// run with no deadline of its own gets the token's.
+	if request.GitHubToken != "" {
+		if timeout > githubapp.TokenLifetime {
+			return failure(fmt.Errorf("the run timeout of %s is longer than the one GitHub App token a Docker run keeps, which lasts %s; set the preset's timeout or run_timeout to %s or less", timeout, githubapp.TokenLifetime, githubapp.TokenLifetime))
+		}
+		if timeout <= 0 {
+			timeout = githubapp.TokenLifetime
+		}
 	}
 	token, err := runner.RunToken(request, c.getEnv("GH_TOKEN"))
 	if err != nil {
@@ -474,7 +478,10 @@ func (c Connector) Execute(ctx context.Context, request runner.RunRequest, dataD
 	if cancelGrace <= 0 {
 		cancelGrace = defaultCancelGrace
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout+allowance)
+	runCtx, cancel := context.WithCancel(ctx)
+	if timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout+allowance)
+	}
 	defer cancel()
 
 	containerName := ContainerName(request.RunID)

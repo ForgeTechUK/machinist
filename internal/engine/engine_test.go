@@ -211,6 +211,17 @@ func TestAPresetTimeoutReplacesTheRunDeadline(t *testing.T) {
 	}
 }
 
+// With no run_timeout and no pipeline timeout, a run has no deadline: the
+// runner lets its steps take as long as they need.
+func TestARunWithNoTimeoutHasNoDeadline(t *testing.T) {
+	e := newEngine(t)
+	e.RunTimeout = 0
+	newTicket(t, e, "api")
+	if request := assignRun(t, e); request.TimeoutMillis != 0 {
+		t.Fatalf("timeout = %d, want none", request.TimeoutMillis)
+	}
+}
+
 func TestAssignReturnsNothingWithoutMatchingWork(t *testing.T) {
 	e := newEngine(t)
 	newTicket(t, e, "api")

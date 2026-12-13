@@ -55,12 +55,10 @@ the same steps in the same order. `default_pipeline` in `config.yaml` (or its le
 ```yaml
 # pipelines/default.yaml
 description: Clone the repository, run Claude Code on the prompt and open one pull request.
-timeout: 60m          # all steps together; optional
 runs_on: [macos]      # optional; require runner labels (omit to match any runner)
 
 steps:
   - name: checkout
-    timeout: 5m       # this step; optional
     run: checkout.sh
 
   - name: implement
@@ -87,13 +85,31 @@ the fix step.
 
 Each step is a new process. Steps hand work on through files in the workspace.
 
-A step that prints nothing for its `idle_timeout`, 15 minutes unless the step sets one, is
-stopped and the job fails saying so. So a hung agent frees its runner slot instead of
-holding it until the run's deadline. An agent prints a line for each message and action,
-so only a single tool call that long stays quiet; give such a step a longer `idle_timeout`.
-A step that hits either timeout gets SIGTERM and five seconds to exit cleanly before it is
-killed. Usage a harness reported before then is kept; one that reports cost only when it
-finishes, such as Claude Code, shows none.
+### Time limits
+
+A step runs until it finishes, and a run has no overall deadline. A job that runs out of
+model credit waits at a credit gate instead of failing, so a long step is not a stuck one.
+
+What does stop a step is silence. A step that prints nothing for its `idle_timeout`, 15
+minutes unless the step sets one, is stopped and the job fails saying so. So a hung agent
+frees its runner slot. An agent prints a line for each message and action, so only a single
+tool call that long stays quiet; give such a step a longer `idle_timeout`.
+
+A hard limit is still there when a step or pipeline needs one, such as a deploy script:
+
+```yaml
+timeout: 2h           # all steps together; optional, no default
+steps:
+  - name: deploy
+    timeout: 10m      # this step; optional, no default
+    run: deploy.sh
+```
+
+`server.run_timeout` in `config.yaml` sets the run deadline for pipelines that set none; it
+is unset by default. Gates keep their own `gate.timeout`, and an `on_failure` hook its own
+`timeout` (20 minutes unless it sets one). A step that hits any of these limits gets SIGTERM
+and five seconds to exit cleanly before it is killed. Usage a harness reported before then
+is kept; one that reports cost only when it finishes, such as Claude Code, shows none.
 
 ### Extending pipelines and overriding harness or model
 

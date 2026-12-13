@@ -20,7 +20,6 @@ import (
 const (
 	defaultListen     = "127.0.0.1:7331"
 	defaultPreset     = "default"
-	defaultRunTimeout = 60 * time.Minute
 	defaultQuietAfter = 20 * time.Minute
 	maxConfigBytes    = 1 << 20
 	maxTokenBytes     = 8 << 10
@@ -239,7 +238,9 @@ func (s Server) EffectiveDefaultPipeline() string {
 // QuietAge is how long a quiet automation's done job stays on the board.
 func (s Server) QuietAge() time.Duration { return s.quietAfter }
 
-// RunDeadline is the longest one run may last.
+// RunDeadline is the longest one run may last when its pipeline sets no
+// timeout. Zero, the default, means no deadline: a run lasts until its steps
+// finish, and only a step that goes quiet for its idle_timeout is stopped.
 func (s Server) RunDeadline() time.Duration { return s.runTimeout }
 
 // EffectiveRetentionDays returns the configured retention period in days for
@@ -676,7 +677,6 @@ func applyServerDefaults(server Server, getenv func(string) string) (Server, err
 	}
 	server.DefaultPipeline = effectiveDefault
 	server.DefaultPreset = effectiveDefault
-	server.runTimeout = defaultRunTimeout
 	if server.RunTimeout != "" {
 		timeout, err := time.ParseDuration(server.RunTimeout)
 		if err != nil {

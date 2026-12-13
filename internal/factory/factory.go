@@ -122,7 +122,9 @@ type Preset struct {
 	Description string
 	// Extends is the base preset this preset inherited from, if any.
 	Extends string
-	// Timeout covers all steps together. Zero means the server's run deadline.
+	// Timeout covers all steps together, when the pipeline sets one. Zero
+	// means the server's run_timeout, and with neither the run has no
+	// deadline.
 	Timeout time.Duration
 	// Harness and Model override every agent invoked in this preset unless a
 	// step sets its own override.

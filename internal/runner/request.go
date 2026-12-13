@@ -30,8 +30,9 @@ type Trigger struct {
 
 // Step is one shell command, approval gate, or downstream trigger of a preset.
 // A command step runs with sh -c in the job's workspace. TimeoutMillis of zero
-// means the rest of the run's time. IdleTimeoutMillis of zero means
-// DefaultIdleTimeout.
+// means no limit of its own: the step runs until it finishes, or until the
+// run's deadline when the run has one. IdleTimeoutMillis of zero means
+// DefaultIdleTimeout, so a step that goes quiet is still stopped.
 type Step struct {
 	Name              string   `json:"name"`
 	Run               string   `json:"run,omitempty"`
@@ -69,7 +70,9 @@ type RunRequest struct {
 	// OnFailure, when set, runs once after a step fails or times out, before
 	// the run ends. It reads protocol.FailureFile and may leave
 	// protocol.DoctorFile; it never changes the run's outcome.
-	OnFailure     *Step  `json:"on_failure,omitempty"`
+	OnFailure *Step `json:"on_failure,omitempty"`
+	// TimeoutMillis is the run's deadline. Zero means none: the run lasts
+	// until its steps finish.
 	TimeoutMillis int64  `json:"timeout_millis"`
 	GitName       string `json:"git_name"`
 	GitEmail      string `json:"git_email"`

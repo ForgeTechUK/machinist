@@ -7,11 +7,9 @@
 # (agent:). Steps run in order in one workspace, and the first that fails
 # ends the job. Scripts in factory/scripts are on PATH.
 description: Clone the repository, have an agent make the change, open a pull request, and run the merge gate. It merges once its checks pass when github.auto_merge is on.
-timeout: 60m
 
 steps:
   - name: checkout
-    timeout: 5m
     run: checkout.sh
 
   - name: implement
@@ -20,13 +18,11 @@ steps:
   # Pushes the branch, then runs agents/publish.md to open the pull request.
   # A push GitHub rejects fails the job. A job with no commits pushes nothing.
   - name: publish
-    timeout: 10m
     run: publish.sh
 
   # Runs agents/merge-gate.md, which judges the final diff against the team's
   # merge policy and writes merge-gate.json: approve (low risk) or human_review.
   - name: merge-gate
-    timeout: 10m
     run: merge-gate.sh
 
   # Posts the merge gate judgment on the pull request and hands it to the
@@ -34,5 +30,4 @@ steps:
   # gate approved it as low risk, and every check passed. This is code, not an
   # agent. It ends at once, so the runner never waits on CI.
   - name: merge
-    timeout: 5m
     run: machinist merge --without-review --require-gate

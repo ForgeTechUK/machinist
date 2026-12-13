@@ -110,13 +110,23 @@ func (c Connector) Execute(ctx context.Context, request runner.RunRequest, dataD
 	if err := c.ready(ctx); err != nil {
 		return failure(err)
 	}
+	// Zero means the run has no deadline.
 	timeout := time.Duration(request.TimeoutMillis) * time.Millisecond
 	// The pod cannot ask for a new GitHub token, unlike a local runner between
-	// steps, so the token it starts with must last the whole run.
-	if request.GitHubToken != "" && timeout > githubapp.TokenLifetime {
-		return failure(fmt.Errorf("the run timeout of %s is longer than the one GitHub App token a Kubernetes run keeps, which lasts %s; set the preset's timeout or run_timeout to %s or less", timeout, githubapp.TokenLifetime, githubapp.TokenLifetime))
+	// steps, so the token it starts with must last the whole run: a run with
+	// no deadline of its own gets the token's.
+	if request.GitHubToken != "" {
+		if timeout > githubapp.TokenLifetime {
+			return failure(fmt.Errorf("the run timeout of %s is longer than the one GitHub App token a Kubernetes run keeps, which lasts %s; set the preset's timeout or run_timeout to %s or less", timeout, githubapp.TokenLifetime, githubapp.TokenLifetime))
+		}
+		if timeout <= 0 {
+			timeout = githubapp.TokenLifetime
+		}
 	}
-	runContext, cancel := context.WithTimeout(ctx, timeout+setupAllowance)
+	runContext, cancel := context.WithCancel(ctx)
+	if timeout > 0 {
+		runContext, cancel = context.WithTimeout(ctx, timeout+setupAllowance)
+	}
 	defer cancel()
 	name := objectName("run-", request.RunID)
 	result, err := c.runJob(runContext, name, request, timeout, dataDirectory)
@@ -131,7 +141,10 @@ func (c Connector) Execute(ctx context.Context, request runner.RunRequest, dataD
 
 func (c Connector) runJob(ctx context.Context, name string, request runner.RunRequest, timeout time.Duration, dataDirectory string) (runner.RunResult, error) {
 	var result runner.RunResult
-	deadline := int64((timeout + setupAllowance).Seconds())
+	var deadline int64
+	if timeout > 0 {
+		deadline = int64((timeout + setupAllowance).Seconds())
+	}
 	if err := c.json(ctx, "create", c.manifest(name, deadline)); err != nil {
 		// A lost response can still have created the Job.
 		if _, getErr := c.get(ctx, "job", name); getErr != nil {
@@ -399,7 +412,8 @@ func (c Connector) podStopped(ctx context.Context, pod string) error {
 }
 
 // manifest gives the credential Secret to the agent container only. The init
-// container checks the network before anything secret enters the Pod.
+// container checks the network before anything secret enters the Pod. A zero
+// deadline leaves the Job without one.
 func (c Connector) manifest(name string, deadline int64) map[string]any {
 	security := map[string]any{"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}, "seccompProfile": map[string]string{"type": "RuntimeDefault"}}
 	resources := map[string]any{"requests": map[string]string{"cpu": "1", "memory": "4Gi", "ephemeral-storage": "8Gi"}, "limits": map[string]string{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "8Gi"}}
@@ -418,5 +432,9 @@ func (c Connector) manifest(name string, deadline int64) map[string]any {
 	for _, volume := range []string{"exchange", "source", "home", "tmp"} {
 		volumes = append(volumes, map[string]any{"name": volume, "emptyDir": map[string]string{"sizeLimit": "2Gi"}})
 	}
-	return map[string]any{"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": name, "labels": map[string]string{"app.kubernetes.io/managed-by": "machinist"}}, "spec": map[string]any{"backoffLimit": 0, "podReplacementPolicy": "Failed", "activeDeadlineSeconds": deadline, "ttlSecondsAfterFinished": 86400, "template": map[string]any{"metadata": map[string]any{"labels": map[string]string{"app": "machinist-agent"}}, "spec": map[string]any{"runtimeClassName": "gvisor", "automountServiceAccountToken": false, "restartPolicy": "Never", "securityContext": map[string]any{"fsGroup": 1000}, "initContainers": []any{prepare}, "containers": []any{agent}, "volumes": volumes}}}}
+	spec := map[string]any{"backoffLimit": 0, "podReplacementPolicy": "Failed", "ttlSecondsAfterFinished": 86400, "template": map[string]any{"metadata": map[string]any{"labels": map[string]string{"app": "machinist-agent"}}, "spec": map[string]any{"runtimeClassName": "gvisor", "automountServiceAccountToken": false, "restartPolicy": "Never", "securityContext": map[string]any{"fsGroup": 1000}, "initContainers": []any{prepare}, "containers": []any{agent}, "volumes": volumes}}}
+	if deadline > 0 {
+		spec["activeDeadlineSeconds"] = deadline
+	}
+	return map[string]any{"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": name, "labels": map[string]string{"app.kubernetes.io/managed-by": "machinist"}}, "spec": spec}
 }

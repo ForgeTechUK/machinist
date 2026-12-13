@@ -54,7 +54,7 @@ server:
   #     after_merge: true
   #     dir: /var/lib/machinist/reports/build-map
   default_pipeline: default
-  run_timeout: 60m
+  # run_timeout: 4h
   # retention_days: 30
   # checkpoint_retention_days: 7
   # quiet_automations: [dispatch]
@@ -91,7 +91,7 @@ github:
 | `factory_update` | Optional spool directory shared with a privileged factory updater. When set, Settings → Pipelines shows **Update factory**. See [Updating the factory from the UI](#updating-the-factory-from-the-ui) |
 | `reports` | Optional pages the control plane rebuilds on a timer and shows in the web UI. See [Reports](#reports) |
 | `default_pipeline` | The pipeline a job uses when it names none (legacy alias: `default_preset`). Cannot declare required [pipeline inputs](factory.md#pipeline-inputs) (inputs with no `default:`) |
-| `run_timeout` | The deadline for one run, when its pipeline sets none |
+| `run_timeout` | Optional deadline for one run, when its pipeline sets no `timeout`. Unset (the default), a run has no deadline: it lasts until its steps finish. A step that prints nothing for its `idle_timeout` is still stopped, and a job that runs out of model credit waits at a credit gate instead of failing. See [Time limits](factory.md#time-limits) |
 | `retention_days` | Days to keep finished run activity events, saved patches, and progress rows for inactive tickets (`1` to `3650`, default `30`). Pruned hourly on the control plane leader while preserving tickets, runs, stages, and active jobs (`working`, `waiting`, `pr_ready`) |
 | `checkpoint_retention_days` | Days to keep workspace checkpoints for terminal/non-waiting tickets (`1` to `3650`, default `7`). Superseded checkpoints are also cleaned up immediately when a ticket finishes, cancels, or a newer run succeeds; active `waiting` gates and resumable active jobs are never pruned |
 | `quiet_automations`, `quiet_after` | Automations whose `done` jobs are deleted once they have been done for `quiet_after` (default `20m`), so a frequent automation doesn't fill the jobs board. Failed and cancelled jobs stay, and so does each automation's newest job |

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
 	"github.com/owainlewis/machinist/internal/engine"
@@ -274,7 +275,7 @@ func diffReload(prevCfg config.Config, prevKeyHash [32]byte, prevFac *factory.Fa
 		changed = append(changed, fmt.Sprintf("server.default_pipeline: %s -> %s", prevCfg.Server.EffectiveDefaultPipeline(), nextCfg.Server.EffectiveDefaultPipeline()))
 	}
 	if nextCfg.Server.RunDeadline() != prevCfg.Server.RunDeadline() {
-		changed = append(changed, fmt.Sprintf("server.run_timeout: %s -> %s", prevCfg.Server.RunDeadline(), nextCfg.Server.RunDeadline()))
+		changed = append(changed, fmt.Sprintf("server.run_timeout: %s -> %s", runDeadlineText(prevCfg.Server.RunDeadline()), runDeadlineText(nextCfg.Server.RunDeadline())))
 	}
 	if nextCfg.Server.EffectiveRetentionDays() != prevCfg.Server.EffectiveRetentionDays() {
 		changed = append(changed, fmt.Sprintf("server.retention_days: %d -> %d", prevCfg.Server.EffectiveRetentionDays(), nextCfg.Server.EffectiveRetentionDays()))
@@ -674,4 +675,12 @@ func sortedUnionKeys[V any](a, b map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// runDeadlineText is a run_timeout as reload reports it: zero is none.
+func runDeadlineText(deadline time.Duration) string {
+	if deadline <= 0 {
+		return "none"
+	}
+	return deadline.String()
 }
