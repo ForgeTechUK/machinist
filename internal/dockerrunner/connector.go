@@ -486,7 +486,13 @@ func (c Connector) Execute(ctx context.Context, request runner.RunRequest, dataD
 
 	relEvents := path.Join("runtime", "runs", request.RunID, "events.jsonl")
 	dstEvents := filepath.Join(dataDirectory, "runs", request.RunID, "events.jsonl")
-	stopTail := c.startEventTailer(exchangeRoot, relEvents, dstEvents)
+	// The state after each step comes out with the events, for the runner to
+	// send to the control plane while the container runs.
+	relCheckpoint := path.Join("runtime", "runs", request.RunID, protocol.StepCheckpointFile)
+	dstCheckpoint := filepath.Join(dataDirectory, "runs", request.RunID, protocol.StepCheckpointFile)
+	stopTail := c.startEventTailer(exchangeRoot, relEvents, dstEvents, func() {
+		forwardStepCheckpoint(exchangeRoot, relCheckpoint, dstCheckpoint)
+	})
 
 	proc, err := c.startRun(cmdEnv, args...)
 	if err != nil {
@@ -725,7 +731,7 @@ func readResultFile(exchangeRoot *os.Root, relPath string) (runner.RunResult, er
 // and appends them to dst while the container runs. Calling the returned stop
 // function stops the background ticker and performs one final drain before
 // returning.
-func (c Connector) startEventTailer(exchangeRoot *os.Root, relSrc, dst string) func() {
+func (c Connector) startEventTailer(exchangeRoot *os.Root, relSrc, dst string, also ...func()) func() {
 	interval := c.tailInterval
 	if interval <= 0 {
 		interval = defaultTailInterval
@@ -735,6 +741,9 @@ func (c Connector) startEventTailer(exchangeRoot *os.Root, relSrc, dst string) f
 	var offset, written int64
 	drain := func() {
 		forwardEvents(exchangeRoot, relSrc, dst, &offset, &written)
+		for _, more := range also {
+			more()
+		}
 	}
 	go func() {
 		defer close(doneCh)
@@ -757,6 +766,35 @@ func (c Connector) startEventTailer(exchangeRoot *os.Root, relSrc, dst string) f
 			<-doneCh
 		})
 	}
+}
+
+// forwardStepCheckpoint copies the sandbox's step checkpoint out when it is
+// newer than the copy, whole (by rename), so the runner never reads half of it.
+func forwardStepCheckpoint(exchangeRoot *os.Root, relSrc, dst string) {
+	file, info, err := openRegularFileInRoot(exchangeRoot, relSrc)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	if have, err := os.Stat(dst); err == nil && !info.ModTime().After(have.ModTime()) {
+		return
+	}
+	if info.Size() > 2*protocol.MaxPatchBytes {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(file, 2*protocol.MaxPatchBytes+1))
+	if err != nil {
+		return
+	}
+	temp := dst + ".tmp"
+	if err := os.WriteFile(temp, body, 0o600); err != nil {
+		return
+	}
+	if err := os.Chtimes(temp, info.ModTime(), info.ModTime()); err != nil {
+		_ = os.Remove(temp)
+		return
+	}
+	_ = os.Rename(temp, dst)
 }
 
 func forwardEvents(exchangeRoot *os.Root, relSrc, dst string, offset, written *int64) {

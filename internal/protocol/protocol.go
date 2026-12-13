@@ -87,6 +87,12 @@ type TriggerRequest struct {
 	Vars   map[string]string `json:"vars,omitempty"`
 }
 
+// StepCheckpointFile is where a run keeps the checkpoint taken after its last
+// step that succeeded, in its run directory (never the control directory,
+// so no step or agent writes it). The runner sends it to the control plane,
+// and a run interrupted later resumes from the step it names.
+const StepCheckpointFile = "step-checkpoint.json"
+
 // CheckpointSkipFiles are the control files a checkpoint leaves out: what
 // Machinist itself writes for one run (a step's usage, the hand-over and
 // finish files, the on_failure hook's input and output, the backlog and the

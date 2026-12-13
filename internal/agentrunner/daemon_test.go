@@ -34,6 +34,9 @@ type fakeControlPlane struct {
 	done        chan string
 	// githubToken, when set, goes with each run, as from a GitHub App.
 	githubToken string
+	// checkpointErr fails that many step checkpoint sends with 503 first.
+	checkpointErr atomic.Int64
+	checkpoints   []protocol.Checkpoint
 }
 
 func newFakeControlPlane(queue ...string) *fakeControlPlane {
@@ -67,6 +70,17 @@ func (f *fakeControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(body)
 	case strings.HasSuffix(r.URL.Path, "/events"):
 		_ = json.NewEncoder(w).Encode(protocol.RunEventPage{})
+	case strings.HasSuffix(r.URL.Path, "/checkpoint"):
+		if f.checkpointErr.Add(-1) >= 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		var cp protocol.Checkpoint
+		_ = json.NewDecoder(r.Body).Decode(&cp)
+		f.mu.Lock()
+		f.checkpoints = append(f.checkpoints, cp)
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(r.URL.Path, "/complete"):
 		if f.completeErr.Add(-1) >= 0 {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -1017,5 +1031,60 @@ func TestDaemonTakesWorkForItsReducedSlotsWhileItsPaidHarnessesAreOut(t *testing
 	close(release)
 	for range 3 {
 		waitDone(t, plane)
+	}
+}
+
+// #99: the state a run saves after each step reaches the control plane while
+// the run goes on, each new one once, through a control plane that fails at
+// first.
+func TestDaemonSendsTheStateAfterEachStep(t *testing.T) {
+	plane := newFakeControlPlane(fixtureRun)
+	plane.checkpointErr.Store(2)
+	var daemon *Daemon
+	ready := make(chan struct{})
+	sent := func(n int) bool {
+		plane.mu.Lock()
+		defer plane.mu.Unlock()
+		return len(plane.checkpoints) >= n
+	}
+	save := func(step string) {
+		body, _ := json.Marshal(protocol.Checkpoint{FailedStep: step, ControlFiles: map[string]string{"a.md": step}})
+		dir := daemon.runDirectory(fixtureRun)
+		_ = os.MkdirAll(dir, 0o700)
+		temp := filepath.Join(dir, "tmp")
+		_ = os.WriteFile(temp, body, 0o600)
+		_ = os.Rename(temp, filepath.Join(dir, protocol.StepCheckpointFile))
+	}
+	wait := func(n int) bool {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if sent(n) {
+				return true
+			}
+		}
+		return false
+	}
+	daemon, _ = startDaemon(t, plane, 1, executorFunc(func(context.Context, runner.RunRequest) runner.RunResult {
+		<-ready
+		save("review")
+		if !wait(1) {
+			return runner.RunResult{State: runner.StateFailed, Error: "the first state wasn't sent"}
+		}
+		time.Sleep(20 * time.Millisecond) // a new modification time
+		save("publish")
+		if !wait(2) {
+			return runner.RunResult{State: runner.StateFailed, Error: "the second state wasn't sent"}
+		}
+		return runner.RunResult{State: runner.StateSucceeded, Report: &protocol.Report{Outcome: "no_change", Summary: "Done"}}
+	}))
+	close(ready)
+	waitDone(t, plane)
+	if got := plane.completion(fixtureRun); got.State != "succeeded" {
+		t.Fatalf("completion = %+v", got)
+	}
+	plane.mu.Lock()
+	defer plane.mu.Unlock()
+	if len(plane.checkpoints) != 2 || plane.checkpoints[0].FailedStep != "review" || plane.checkpoints[1].FailedStep != "publish" ||
+		plane.checkpoints[1].ControlFiles["a.md"] != "publish" {
+		t.Fatalf("checkpoints sent = %+v", plane.checkpoints)
 	}
 }

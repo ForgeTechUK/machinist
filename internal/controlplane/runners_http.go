@@ -227,6 +227,24 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, tokenName str
 	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel})
 }
 
+// stepCheckpoint keeps the state one of the runner's own running runs saved
+// after a step that succeeded. Only a runner can send it; no step or agent
+// has a way to.
+func (s *Server) stepCheckpoint(w http.ResponseWriter, r *http.Request, tokenName string) {
+	if !s.ownsRun(w, r, tokenName) {
+		return
+	}
+	var cp protocol.Checkpoint
+	if !decodeJSON(w, r, maxRequestBytes+3*protocol.MaxPatchBytes, &cp) {
+		return
+	}
+	if err := s.engine.SaveStepCheckpoint(r.Context(), r.PathValue("id"), cp); err != nil {
+		writeRunError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // runToken gives a runner a new GitHub token for one of its own active runs.
 func (s *Server) runToken(w http.ResponseWriter, r *http.Request, tokenName string) {
 	if !s.ownsRun(w, r, tokenName) {

@@ -97,3 +97,53 @@ func TestLeasesSurviveControlPlaneRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// #99: a run that saved the state after a step and then lost its runner
+// resumes from the step after it, with that state, not from the start.
+func TestALostRunResumesFromTheStepAfterItsLastSavedOne(t *testing.T) {
+	e := newEngine(t)
+	now := time.Now()
+	e.now = func() time.Time { return now.Add(-LeaseDuration - time.Minute) }
+	ticket := newTicket(t, e, "api")
+	lost := assignRun(t, e)
+	e.now = time.Now
+
+	if err := e.SaveStepCheckpoint(t.Context(), lost.RunID, protocol.Checkpoint{FailedStep: ""}); err == nil {
+		t.Fatal("a checkpoint naming no step was kept")
+	}
+	if err := e.SaveStepCheckpoint(t.Context(), lost.RunID, protocol.Checkpoint{FailedStep: "review", ControlFiles: map[string]string{"../escape": "x"}}); err == nil {
+		t.Fatal("a checkpoint with a control file outside the control directory was kept")
+	}
+	first := protocol.Checkpoint{FailedStep: "implement", HeadSHA: "aaa", ControlFiles: map[string]string{"plan.md": "one\n"}}
+	second := protocol.Checkpoint{FailedStep: "review", HeadSHA: "bbb", ControlFiles: map[string]string{"plan.md": "two\n", "notes/a.json": "{}"}}
+	for _, cp := range []protocol.Checkpoint{first, second} {
+		if err := e.SaveStepCheckpoint(t.Context(), lost.RunID, cp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := e.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, e, ticket.ID); got != tickets.StateWorking {
+		t.Fatalf("state = %s", got)
+	}
+	resumed, err := e.Assign(t.Context(), "runner-2", []string{"steps"}, nil, false)
+	if err != nil || resumed == nil {
+		t.Fatalf("resumed = %+v, err = %v", resumed, err)
+	}
+	if resumed.ResumeFromStep != "review" || resumed.Checkpoint == nil || resumed.Checkpoint.HeadSHA != "bbb" ||
+		resumed.Checkpoint.ControlFiles["notes/a.json"] != "{}" {
+		t.Fatalf("resumed from %q with %+v; want review with the last state saved", resumed.ResumeFromStep, resumed.Checkpoint)
+	}
+	// A run that is over keeps no step checkpoint.
+	if err := e.SaveStepCheckpoint(t.Context(), lost.RunID, second); err == nil {
+		t.Fatal("an interrupted run saved a checkpoint")
+	}
+	if err := e.Complete(t.Context(), resumed.RunID, succeed("no_change", "Done")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Store.RunCheckpoint(t.Context(), resumed.RunID); err == nil {
+		t.Fatal("a succeeded run kept its step checkpoint")
+	}
+}

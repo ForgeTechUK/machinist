@@ -411,7 +411,11 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 				break
 			}
 			restored = true
+			// The resumed state is where the run stands now.
+			saveStepCheckpoint(request, workspace, runDirectory, resumeIdx-1, log)
+			continue
 		}
+		saveStepCheckpoint(request, workspace, runDirectory, index, log)
 	}
 	if output.State == StateSucceeded && output.Report == nil {
 		output.Report, err = finalReport(workspace.Control)

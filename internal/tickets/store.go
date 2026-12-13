@@ -2545,12 +2545,81 @@ func (s *Store) RenewLease(ctx context.Context, runID string, leaseUntil time.Ti
 
 // ExpireLeases marks running runs whose lease has passed as interrupted.
 func (s *Store) ExpireLeases(ctx context.Context) (int64, error) {
-	now := stamp(s.now())
-	result, err := s.q().ExecContext(ctx, `UPDATE runs SET status=?,ended_at=? WHERE status=? AND lease_expires_at<=?`, RunInterrupted, now, RunRunning, now)
-	if err != nil {
-		return 0, err
+	var expired int64
+	err := s.inTx(ctx, func(tx querier) error {
+		now := stamp(s.now())
+		result, err := tx.ExecContext(ctx, `UPDATE runs SET status=?,ended_at=? WHERE status=? AND lease_expires_at<=?`, RunInterrupted, now, RunRunning, now)
+		if err != nil {
+			return err
+		}
+		if expired, err = result.RowsAffected(); err != nil || expired == 0 {
+			return err
+		}
+		// A run that saved the state after a step resumes from the step
+		// after it, not from the start: its job's next run takes that
+		// checkpoint (QueueRun reads the ticket's resume fields).
+		rows, err := tx.QueryContext(ctx, `SELECT runs.id,runs.ticket_id,run_checkpoints.failed_step FROM runs
+		  JOIN run_checkpoints ON run_checkpoints.run=runs.id WHERE runs.status=? AND runs.ended_at=?`, RunInterrupted, now)
+		if err != nil {
+			return err
+		}
+		type resume struct{ run, ticket, step string }
+		var resumes []resume
+		for rows.Next() {
+			var r resume
+			if err := rows.Scan(&r.run, &r.ticket, &r.step); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			resumes = append(resumes, r)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, r := range resumes {
+			if _, err := tx.ExecContext(ctx, `UPDATE tickets SET resume_from_step=?,resume_checkpoint_run=? WHERE id=? AND state=?`,
+				r.step, r.run, r.ticket, StateWorking); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return expired, err
+}
+
+// SaveStepCheckpoint keeps the state a running run saved after a step that
+// succeeded, replacing the one before it. If the run is interrupted, its
+// job resumes from the step the checkpoint names.
+func (s *Store) SaveStepCheckpoint(ctx context.Context, runID string, cp *protocol.Checkpoint) error {
+	return s.inTx(ctx, func(tx querier) error {
+		var status string
+		if err := tx.QueryRowContext(ctx, `SELECT status FROM runs WHERE id=?`, runID).Scan(&status); errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if status != RunRunning {
+			return ErrRunNotActive
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_checkpoints WHERE run=?`, runID); err != nil {
+			return err
+		}
+		return insertRunCheckpoint(ctx, tx, runID, cp)
+	})
+}
+
+func insertRunCheckpoint(ctx context.Context, q querier, runID string, cp *protocol.Checkpoint) error {
+	controlJSON := ""
+	if len(cp.ControlFiles) > 0 {
+		body, err := json.Marshal(cp.ControlFiles)
+		if err != nil {
+			return err
+		}
+		controlJSON = string(body)
 	}
-	return result.RowsAffected()
+	_, err := q.ExecContext(ctx, `INSERT INTO run_checkpoints(run,failed_step,head_sha,base_ref,base_sha,patch,worktree,control_files) VALUES(?,?,?,?,?,?,?,?)`,
+		runID, cp.FailedStep, cp.HeadSHA, cp.BaseRef, cp.BaseSHA, cp.Patch, cp.Worktree, controlJSON)
+	return err
 }
 
 // CompleteRun records a run's end. For an agent run on a working ticket, decide
@@ -2615,17 +2684,13 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 				return err
 			}
 		}
+		// The run's last step checkpoint, if it sent one, is superseded: by
+		// the completion's own checkpoint, or by the run having ended.
+		if _, err = tx.ExecContext(ctx, `DELETE FROM run_checkpoints WHERE run=?`, run.ID); err != nil {
+			return err
+		}
 		if completion.Checkpoint != nil && !run.CancelRequested {
-			controlJSON := ""
-			if len(completion.Checkpoint.ControlFiles) > 0 {
-				body, err := json.Marshal(completion.Checkpoint.ControlFiles)
-				if err != nil {
-					return err
-				}
-				controlJSON = string(body)
-			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO run_checkpoints(run,failed_step,head_sha,base_ref,base_sha,patch,worktree,control_files) VALUES(?,?,?,?,?,?,?,?)`,
-				run.ID, completion.Checkpoint.FailedStep, completion.Checkpoint.HeadSHA, completion.Checkpoint.BaseRef, completion.Checkpoint.BaseSHA, completion.Checkpoint.Patch, completion.Checkpoint.Worktree, controlJSON); err != nil {
+			if err = insertRunCheckpoint(ctx, tx, run.ID, completion.Checkpoint); err != nil {
 				return err
 			}
 		}

@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -582,4 +583,61 @@ func runGitWithInput(ctx context.Context, dir string, env []string, input []byte
 		return errors.New(msg)
 	}
 	return nil
+}
+
+// saveStepCheckpoint keeps the state after the step at index succeeded, in
+// the run directory's StepCheckpointFile, naming the next step to resume
+// from. The runner sends it to the control plane, so a run interrupted
+// later (a runner restart, a reboot) resumes there instead of from the
+// start. A state that can't be saved is said in the run's output and
+// costs only that: the run goes on, and an interruption would resume from
+// the last state that was saved.
+func saveStepCheckpoint(request RunRequest, workspace Workspace, runDirectory string, index int, log *eventLog) {
+	next := index + 1
+	if next >= len(request.Steps) || !canCheckpointStep(request.Steps, next) {
+		return
+	}
+	cp, err := captureCheckpoint(workspace, request.Branch, request.BaseBranch, request.Steps[next].Name)
+	if err == nil {
+		err = writeStepCheckpoint(filepath.Join(runDirectory, protocol.StepCheckpointFile), cp)
+	}
+	if err != nil {
+		_ = log.append("checkpoint.failed", "", request.Steps[index].Name+": "+err.Error())
+		_ = log.appendOutput("stderr", []byte("machinist: the state after "+request.Steps[index].Name+
+			" wasn't saved, so an interrupted run would resume from an earlier step: "+err.Error()+"\n"))
+	}
+}
+
+func writeStepCheckpoint(path string, cp *protocol.Checkpoint) error {
+	body, err := json.Marshal(cp)
+	if err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	_, writeErr := temp.Write(body)
+	closeErr := temp.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = os.Remove(temp.Name())
+		return err
+	}
+	return os.Rename(temp.Name(), path)
+}
+
+// ReadStepCheckpoint reads a run's last step checkpoint, or nil when it has none.
+func ReadStepCheckpoint(runDirectory string) (*protocol.Checkpoint, error) {
+	body, err := os.ReadFile(filepath.Join(runDirectory, protocol.StepCheckpointFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var cp protocol.Checkpoint
+	if err := json.Unmarshal(body, &cp); err != nil {
+		return nil, fmt.Errorf("read the step checkpoint: %w", err)
+	}
+	return &cp, nil
 }
