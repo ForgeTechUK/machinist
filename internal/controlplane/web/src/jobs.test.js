@@ -393,6 +393,11 @@ test("whyNeedsYou reads the doctor's note, then the merge queue's ask", () => {
   assert.equal(why.needsYou, false);
   assert.equal(why.action, "Retry");
   assert.equal(why.outcome, "Retried (1 of 2).");
+  const refused = { state: "failed", doctor: { what: "a flake", needs_you: true, action: { kind: "ask", requested: "retry", question: "Retry it yourself." }, outcome: "Not retried: the doctor has used its retries on this job, or already retried this failure." } };
+  const ask = whyNeedsYou(refused);
+  assert.equal(ask.action, "Your call", "a refused retry is not offered as a retry");
+  assert.equal(ask.needsYou, true);
+  assert.equal(ask.ask, "Retry it yourself.");
   const held = { state: "pr_ready", pr_number: 3877, pr_labels: ["queue:done", "needs-martyn"] };
   assert.match(whyNeedsYou(held, { next: [{ n: 3877, needs_ok: ["a new dependency: x"] }] }).why, /new dependency/);
   assert.match(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: [] }).what, /no merge-queue label/);

@@ -29,6 +29,27 @@ func (s *Store) TicketsWithOpenPRs(ctx context.Context) ([]Ticket, error) {
 	return found, rows.Err()
 }
 
+// WaitingTicketsWithoutPR lists the jobs paused at a gate that have no pull
+// request on record. A step before the gate may have opened one that the run
+// did not record, so the pull request check looks for it by the job's branch.
+func (s *Store) WaitingTicketsWithoutPR(ctx context.Context) ([]Ticket, error) {
+	rows, err := s.q().QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state=? AND COALESCE(pr_number,0)=0 AND COALESCE(pr_state,'') IN ('',?) ORDER BY created_at`,
+		StateWaiting, PROpen)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var found []Ticket
+	for rows.Next() {
+		ticket, err := scanTicket(rows)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, ticket)
+	}
+	return found, rows.Err()
+}
+
 func tracksOpenPR(state string) bool {
 	return state == StatePRReady || state == StateFailed || state == StateCancelled || state == StateWaiting
 }
