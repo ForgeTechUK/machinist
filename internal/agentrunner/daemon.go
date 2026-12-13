@@ -55,6 +55,13 @@ type Daemon struct {
 	installed []string
 	// busy counts the slots running work, for the reduced mode.
 	busy atomic.Int32
+	// free reports the space left where runs happen; tests replace it.
+	free func(path string) (uint64, bool)
+	// held is the reason the runner takes no work, so the log says so once
+	// each way.
+	held atomic.Value
+	// drained is set once the drain limit stopped the runs still going.
+	drained atomic.Bool
 	// reduced is set while the runner takes work for config.Reduce.Slots
 	// only, so the log says so once each way.
 	reduced atomic.Bool
@@ -89,6 +96,7 @@ func NewDaemon(runnerConfig config.Runner, executor Executor, log io.Writer) (*D
 		retryTimeout:      defaultRetryTimeout,
 		completeTimeout:   completeTimeout,
 		maxBackoff:        time.Minute,
+		free:              freeBytes,
 	}
 	// Steps on a local runner run the harnesses found on this PATH. A Docker
 	// runner uses configured docker.harnesses or probes its image. A Kubernetes
@@ -131,15 +139,61 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 		}
 	}
+	// ctx ending stops the claiming of runs. With a drain limit, the runs
+	// already going get that long to finish before runCtx stops them.
+	runCtx, stopRuns := context.WithCancel(ctx)
+	if d.config.DrainTimeout > 0 {
+		runCtx, stopRuns = context.WithCancel(context.WithoutCancel(ctx))
+	}
+	defer stopRuns()
 	var slots sync.WaitGroup
 	for range d.config.Slots {
-		slots.Go(func() { d.serveSlot(ctx) })
+		slots.Go(func() { d.serveSlot(ctx, runCtx) })
+	}
+	if d.config.DrainTimeout > 0 {
+		finished := make(chan struct{})
+		go func() {
+			slots.Wait()
+			close(finished)
+		}()
+		select {
+		case <-finished:
+		case <-ctx.Done():
+			if d.busy.Load() > 0 {
+				fmt.Fprintf(d.log, "machinist: stopping: waiting up to %s for running steps to finish\n", d.config.DrainTimeout)
+			}
+			timer := time.NewTimer(d.config.DrainTimeout)
+			defer timer.Stop()
+			select {
+			case <-finished:
+			case <-timer.C:
+				d.drained.Store(true)
+				fmt.Fprintf(d.log, "machinist: the drain limit of %s passed; stopping the steps still running, which resume on the next start\n", d.config.DrainTimeout)
+				stopRuns()
+				<-finished
+			}
+		}
+		return nil
 	}
 	slots.Wait()
 	return nil
 }
 
-func (d *Daemon) serveSlot(ctx context.Context) {
+// hold is why the runner takes no work now, or empty: not enough free disk
+// where runs happen.
+func (d *Daemon) hold() string {
+	floor := uint64(d.config.MinFreeGB) << 30
+	if floor == 0 || d.free == nil {
+		return ""
+	}
+	free, ok := d.free(d.config.DataDirectory)
+	if !ok || free >= floor {
+		return ""
+	}
+	return fmt.Sprintf("not enough free disk: %.1f GB left, %d GB needed", float64(free)/(1<<30), d.config.MinFreeGB)
+}
+
+func (d *Daemon) serveSlot(ctx, runCtx context.Context) {
 	wait := d.pollInterval
 	for ctx.Err() == nil {
 		var request runner.RunRequest
@@ -159,6 +213,14 @@ func (d *Daemon) serveSlot(ctx context.Context) {
 			Slots:     d.config.Slots,
 			Out:       out,
 			Reduced:   reducedTo,
+			Hold:      d.hold(),
+		}
+		if previous, _ := d.held.Swap(poll.Hold).(string); previous != poll.Hold {
+			if poll.Hold != "" {
+				fmt.Fprintf(d.log, "machinist: leaving runs queued: %s\n", poll.Hold)
+			} else {
+				fmt.Fprintln(d.log, "machinist: free disk is back; taking work again")
+			}
 		}
 		err := d.client.Post(ctx, "/api/v1/runners/poll", poll, &request)
 		if rejectedToken(err) {
@@ -185,7 +247,7 @@ func (d *Daemon) serveSlot(ctx context.Context) {
 			sleep(ctx, d.pollInterval)
 			continue
 		}
-		d.handle(ctx, request)
+		d.handle(runCtx, request)
 		d.busy.Add(-1)
 	}
 }
@@ -267,7 +329,14 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 
 	stopCheckpoints()
 	stopEvents()
-	d.report(ctx, request.RunID, result)
+	if d.drained.Load() && ctx.Err() != nil && result.State == runner.StateCancelled {
+		// The runner is stopping and its drain limit passed: this step was
+		// cut short, not failed. Leave the run to its lease, which expires and
+		// resumes it from the state the last finished step saved.
+		d.sendInterrupted(request.RunID)
+	} else {
+		d.report(ctx, request.RunID, result)
+	}
 	stopLease()
 	<-heartbeats
 	if err := os.RemoveAll(d.runDirectory(request.RunID)); err != nil {
@@ -298,6 +367,20 @@ func (d *Daemon) keepLease(ctx context.Context, runID string, stopRun context.Ca
 				stopRun()
 			}
 		}
+	}
+}
+
+// sendInterrupted sends what an interrupted run has: its events and the
+// state its last finished step saved. It reports no completion.
+func (d *Daemon) sendInterrupted(runID string) {
+	ctx := context.Background()
+	if err := d.retry(ctx, callTimeout, min(d.retryBudget(), defaultEventRetryTimeout), func(call context.Context) error {
+		return d.flushRunEvents(call, runID)
+	}); err != nil {
+		fmt.Fprintf(d.log, "machinist: send events for run %s: %v\n", runID, err)
+	}
+	if err := d.sendStepCheckpoint(ctx, runID); err != nil {
+		fmt.Fprintf(d.log, "machinist: send the state after a step of run %s: %v\n", runID, err)
 	}
 }
 

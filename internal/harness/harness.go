@@ -200,10 +200,30 @@ func addUsage(path string, usage Usage) {
 	earlier.Tokens += usage.Tokens
 	earlier.Cost += usage.Cost
 	earlier.CostUnknown = earlier.CostUnknown || usage.CostUnknown
-	if last := len(earlier.Agents) - 1; usage.Model != "" && last >= 0 && earlier.Agents[last].Model == "" {
-		earlier.Agents[last].Model = usage.Model
+	if last := len(earlier.Agents) - 1; last >= 0 {
+		agent := &earlier.Agents[last]
+		if usage.Model != "" && agent.Model == "" {
+			agent.Model = usage.Model
+		}
+		// The usage is this agent's own, so a stage's cost can be told apart
+		// by the agent that spent it.
+		if usage.Tokens > 0 || usage.Cost > 0 {
+			tokens := usage.Tokens + valueOr(agent.Tokens, 0)
+			agent.Tokens = &tokens
+			if usage.Cost > 0 || !usage.CostUnknown {
+				cost := usage.Cost + valueOr(agent.Cost, 0)
+				agent.Cost = &cost
+			}
+		}
 	}
 	writeUsage(path, earlier)
+}
+
+func valueOr[T any](value *T, fallback T) T {
+	if value == nil {
+		return fallback
+	}
+	return *value
 }
 
 // AgentLogFile, in the control directory, lists every agent the job started,

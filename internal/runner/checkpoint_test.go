@@ -558,3 +558,29 @@ func TestTheStepCheckpointNamesTheNextStep(t *testing.T) {
 		t.Fatalf("step checkpoint = %+v, err = %v; want the state after implement, resuming at publish", cp, err)
 	}
 }
+
+// Python bytecode in the control directory is skipped, not a reason the
+// checkpoint fails.
+func TestReadCheckpointControlFilesSkipsPythonBytecode(t *testing.T) {
+	control := t.TempDir()
+	cache := filepath.Join(control, "scripts", "__pycache__")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		filepath.Join(cache, "tool.cpython-312.pyc"): "\xff\x00\xfe",
+		filepath.Join(control, "stray.pyc"):          "\xff\x00",
+		filepath.Join(control, "scripts", "tool.py"): "print(1)\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := readCheckpointControlFiles(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files["scripts/tool.py"] != "print(1)\n" {
+		t.Fatalf("files = %v", files)
+	}
+}

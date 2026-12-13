@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"os/exec"
@@ -195,7 +196,7 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 
 // readCheckpointControlFiles reads the job's state for a checkpoint: every
 // regular file under control, in any folder, except Machinist's own per-run
-// files (protocol.CheckpointSkipFiles) and hidden ones. A log keeps only its
+// files (protocol.CheckpointSkipFiles) and hidden ones, and Python bytecode (`__pycache__/` and `*.pyc`, logged). A log keeps only its
 // end (protocol.CheckpointLogTail). Nothing is dropped silently: a file that
 // can't be kept (not text, an unsafe name, unreadable) fails the checkpoint,
 // and the caller's MaxPatchBytes check fails one that is too large.
@@ -208,6 +209,7 @@ func readCheckpointControlFiles(control string, extraFiles ...string) (map[strin
 		}
 	}
 	files := map[string]string{}
+	var skipped []string
 	err := filepath.WalkDir(control, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -221,7 +223,16 @@ func readCheckpointControlFiles(control string, extraFiles ...string) (map[strin
 			}
 			return nil
 		}
+		// Python bytecode is a cache, not job state, and isn't text.
+		if entry.IsDir() && entry.Name() == "__pycache__" {
+			skipped = append(skipped, relSlash(control, path)+"/")
+			return filepath.SkipDir
+		}
 		if entry.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(entry.Name(), ".pyc") {
+			skipped = append(skipped, relSlash(control, path))
 			return nil
 		}
 		if !entry.Type().IsRegular() {
@@ -261,7 +272,18 @@ func readCheckpointControlFiles(control string, extraFiles ...string) (map[strin
 	if err != nil {
 		return nil, err
 	}
+	if len(skipped) > 0 {
+		log.Printf("machinist: checkpoint skipped Python bytecode in the control directory: %s", strings.Join(skipped, ", "))
+	}
 	return files, nil
+}
+
+func relSlash(base, path string) string {
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(rel)
 }
 
 func checkpointGitEnv(base []string) []string {

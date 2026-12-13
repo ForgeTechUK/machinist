@@ -232,6 +232,24 @@ it from the Runners page, or with `DELETE /api/v1/runners/{name}`, once it holds
 job. Removing a runner that is online or still holds a run answers `409 Conflict`. A removed
 runner that asks for work again comes back.
 
+## Stopping a runner
+
+A runner told to stop (`SIGTERM`, as from `systemctl restart machinist-runner`) takes no new
+runs and waits for the steps it is running, up to `drain_timeout` in `runner.yaml` (default
+`30m`). A step still running then is stopped and not reported, so it counts as no failure and
+runs no `on_failure` hook. The run's lease expires and the job starts again from that step,
+with the state the last finished step saved.
+
+Give systemd longer than the drain: the packaged unit sets `KillMode=mixed`, so only the runner
+gets the `SIGTERM`, and `TimeoutStopSec=35m`. If you raise `drain_timeout`, raise `TimeoutStopSec`
+above it.
+
+## Low disk
+
+Before it takes a run, a runner checks the free space where its `data_directory` lives. Below
+`min_free_gb` (default `20`) it leaves runs queued and polls again, and the Runners page shows
+why. It takes work again once space is back.
+
 ## When a runner is lost
 
 A run has a 10-minute lease, renewed every 30 seconds. If a runner dies, the lease expires,
