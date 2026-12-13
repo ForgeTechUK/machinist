@@ -438,11 +438,10 @@ func newGHPolling(t *testing.T, repos ...string) *ghPolling {
 				return factory.Preset{Name: name}, name == "default" || name == "fast"
 			},
 		},
-		Store:          store,
-		Interval:       time.Minute,
-		MaxJobsPerHour: 10,
-		Log:            &logBuf,
-		now:            func() time.Time { return p.now },
+		Store:    store,
+		Interval: time.Minute,
+		Log:      &logBuf,
+		now:      func() time.Time { return p.now },
 	}
 	return p
 }

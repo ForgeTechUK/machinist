@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/owainlewis/machinist/internal/factory"
@@ -275,17 +274,12 @@ type Poller struct {
 	Store   *tickets.Store
 	// Interval is the time between polls while the tracker answers.
 	Interval time.Duration
-	// MaxJobsPerHour caps the jobs the tracker can start in any hour.
-	MaxJobsPerHour int
 	// PublicURL is the control plane's base URL, used to link to jobs in
 	// tracker comments (such as gate approval alerts).
 	PublicURL string
 	Log       io.Writer
 	now       func() time.Time
 	sleep     func(context.Context, time.Duration) bool
-
-	mu      sync.Mutex
-	started []time.Time
 }
 
 // Run polls at once, then after every interval until ctx ends. After a
@@ -339,7 +333,7 @@ func (p *Poller) clock() time.Time {
 
 // Poll starts a job for each new assignment, then tells the tracker what
 // happened to each job. The cursor moves past a timestamp only once every
-// assignment at that timestamp has been handled, so a mid-batch cap, error or
+// assignment at that timestamp has been handled, so a mid-batch error or
 // restart neither misses nor repeats one.
 func (p *Poller) Poll(ctx context.Context) error {
 	name := p.Tracker.Name()
@@ -461,8 +455,8 @@ func (p *Poller) replies(ctx context.Context) error {
 }
 
 // runReplies runs each job with its replies. A job that cannot run now,
-// because the hourly cap is reached or it was started another way meanwhile,
-// keeps its replies for a later poll: the cursor moves back before them.
+// because it was started another way meanwhile, keeps its replies for a later
+// poll: the cursor moves back before them.
 func (p *Poller) runReplies(ctx context.Context, order []string, batches map[string][]tickets.Comment, first map[string]time.Time, cursor time.Time) error {
 	name := p.Tracker.Name()
 	for _, ticketID := range order {
@@ -470,14 +464,9 @@ func (p *Poller) runReplies(ctx context.Context, order []string, batches map[str
 			cursor = minTime(cursor, first[ticketID].Add(-time.Nanosecond))
 			fmt.Fprintf(p.log(), "machinist: %s replies on job %s wait: %s\n", name, ticketID, reason)
 		}
-		if !p.allow(p.clock()) {
-			wait(fmt.Sprintf("%d jobs started in the last hour", p.MaxJobsPerHour))
-			continue
-		}
 		_, err := p.Store.Reply(ctx, ticketID, name, batches[ticketID])
 		switch {
 		case errors.Is(err, tickets.ErrStillWorking):
-			p.unallow()
 			wait("the job is running")
 		case err != nil:
 			return err
@@ -510,8 +499,8 @@ const (
 	handledSkipped
 )
 
-// handle starts an assignment's job. handledLater means the hourly cap is
-// reached and the assignment waits for a later poll.
+// handle starts an assignment's job. handledLater comes with an error: the
+// assignment is tried again on a later poll.
 func (p *Poller) handle(ctx context.Context, assignment Assignment) (handled, error) {
 	name := p.Tracker.Name()
 	repository, routeReason := p.Rules.Route(assignment)
@@ -543,10 +532,6 @@ func (p *Poller) handle(ctx context.Context, assignment Assignment) (handled, er
 		fmt.Fprintf(p.log(), "machinist: %s issue %s ignored: %s\n", name, assignment.Identifier, validationReason)
 		return handledSkipped, p.invalidPipeline(ctx, assignment, validationReason, fromLabel)
 	}
-	if !p.allow(p.clock()) {
-		fmt.Fprintf(p.log(), "machinist: %s issue %s waits: %d jobs started in the last hour\n", name, assignment.Identifier, p.MaxJobsPerHour)
-		return handledLater, nil
-	}
 	// A tracker's jobs take its name as their source, so a new tracker shows
 	// in the jobs list, its filter and the dashboard with no other change.
 	job := start{
@@ -563,16 +548,13 @@ func (p *Poller) handle(ctx context.Context, assignment Assignment) (handled, er
 	}
 	ticket, created, err := p.Intake.start(ctx, job)
 	if errors.Is(err, ErrInvalidRequest) {
-		p.unallow()
 		fmt.Fprintf(p.log(), "machinist: %s issue %s ignored: %v\n", name, assignment.Identifier, err)
 		return handledSkipped, nil
 	}
 	if err != nil {
-		p.unallow()
 		return handledLater, err
 	}
 	if !created {
-		p.unallow()
 		return handledSkipped, nil
 	}
 	fmt.Fprintf(p.log(), "machinist: %s issue %s started job %s\n", name, assignment.Identifier, ticket.ID)
@@ -607,13 +589,8 @@ func (p *Poller) relabelled(ctx context.Context, assignment Assignment, existing
 		fmt.Fprintf(p.log(), "machinist: %s issue %s ignored: %s\n", name, assignment.Identifier, validationReason)
 		return handledSkipped, p.invalidPipeline(ctx, assignment, validationReason, true)
 	}
-	if !p.allow(p.clock()) {
-		fmt.Fprintf(p.log(), "machinist: %s issue %s waits: %d jobs started in the last hour\n", name, assignment.Identifier, p.MaxJobsPerHour)
-		return handledLater, nil
-	}
 	note := fmt.Sprintf("The issue's label changed the pipeline from %s to %s, so the job runs again on %s.", existing.Agent, resolvedPreset, resolvedPreset)
 	if _, err := p.Store.Repipeline(ctx, existing.ID, name, resolvedPreset, resolvedVars, note); err != nil {
-		p.unallow()
 		if errors.Is(err, tickets.ErrStillWorking) {
 			return handledSkipped, nil
 		}
@@ -709,33 +686,6 @@ func (p *Poller) unrouted(ctx context.Context, assignment Assignment, reason str
 		return nil
 	}
 	return p.Store.SetCursor(ctx, name, unroutedCursor+assignment.Issue, assignment.GivenAt)
-}
-
-// allow counts a job against the hourly cap, if there is room.
-func (p *Poller) allow(now time.Time) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	kept := p.started[:0]
-	for _, at := range p.started {
-		if now.Sub(at) < time.Hour {
-			kept = append(kept, at)
-		}
-	}
-	p.started = kept
-	if p.MaxJobsPerHour > 0 && len(p.started) >= p.MaxJobsPerHour {
-		return false
-	}
-	p.started = append(p.started, now)
-	return true
-}
-
-// unallow takes back the newest job counted against the hourly cap.
-func (p *Poller) unallow() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.started) > 0 {
-		p.started = p.started[:len(p.started)-1]
-	}
 }
 
 // maxReason bounds the failure reason Machinist writes on an issue.

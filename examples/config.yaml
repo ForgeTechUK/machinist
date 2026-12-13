@@ -39,7 +39,6 @@ github:
 #   # pipeline: default            # optional; defaults to server.default_pipeline
 #   # in_progress_label: in-progress
 #   poll_seconds: 60
-#   max_jobs_per_hour: 10
 
 # Start jobs from Linear. Off until projects or teams is set. The app signs in
 # with LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET from the environment, never
@@ -53,7 +52,6 @@ github:
 #     ENG: owner/name
 #   # pipeline: default  # optional; defaults to server.default_pipeline
 #   poll_interval: 60s
-#   max_jobs_per_hour: 20
 
 # Post one JSON message to a webhook (such as a Slack incoming webhook) when a
 # job opens a pull request that waits for a person, or fails.

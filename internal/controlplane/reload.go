@@ -381,7 +381,6 @@ func linearPollerChanged(prevCfg config.Config, prevActive bool, nextCfg config.
 		effectiveLinearPreset(prevCfg) != effectiveLinearPreset(nextCfg) ||
 		!maps.Equal(prev.Projects, next.Projects) ||
 		!maps.Equal(prev.Teams, next.Teams) ||
-		prev.MaxJobsPerHour != next.MaxJobsPerHour ||
 		prev.Poll != next.Poll ||
 		prev.ClientID != next.ClientID ||
 		prev.ClientSecret != next.ClientSecret ||
@@ -414,9 +413,6 @@ func diffLinear(prevCfg, nextCfg config.Config) string {
 	}
 	if !maps.Equal(prev.Teams, next.Teams) {
 		fields = append(fields, "teams")
-	}
-	if prev.MaxJobsPerHour != next.MaxJobsPerHour {
-		fields = append(fields, "max_jobs_per_hour")
 	}
 	if prev.Poll != next.Poll {
 		fields = append(fields, "poll_interval")
@@ -458,7 +454,6 @@ func githubIssuesPollerChanged(prevCfg config.Config, prevAppHash [32]byte, prev
 		effectiveGitHubIssuesPreset(prevCfg) != effectiveGitHubIssuesPreset(nextCfg) ||
 		!slices.Equal(effectiveGitHubIssuesRepositories(prevCfg), effectiveGitHubIssuesRepositories(nextCfg)) ||
 		prev.PollInterval() != next.PollInterval() ||
-		prev.EffectiveMaxJobsPerHour() != next.EffectiveMaxJobsPerHour() ||
 		prev.Token != next.Token
 }
 
@@ -491,9 +486,6 @@ func diffGitHubIssues(prevCfg, nextCfg config.Config) string {
 	}
 	if prev.PollInterval() != next.PollInterval() {
 		fields = append(fields, "poll_seconds")
-	}
-	if prev.EffectiveMaxJobsPerHour() != next.EffectiveMaxJobsPerHour() {
-		fields = append(fields, "max_jobs_per_hour")
 	}
 	if len(fields) == 0 {
 		return ""

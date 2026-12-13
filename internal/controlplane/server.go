@@ -377,14 +377,13 @@ func linearPoller(ctx context.Context, machinistConfig config.Config, loaded *fa
 		tracker.Credentials = &sources.LinearCredentials{ClientID: linear.ClientID, ClientSecret: linear.ClientSecret}
 	}
 	return &sources.Poller{
-		Tracker:        tracker,
-		Rules:          sources.TrackerRules{AllowedUsers: linear.AllowedUsers, Preset: preset, Projects: linear.Projects, Teams: linear.Teams},
-		Intake:         intake,
-		Store:          store,
-		Interval:       linear.Poll,
-		MaxJobsPerHour: linear.MaxJobsPerHour,
-		PublicURL:      machinistConfig.Server.PublicURL,
-		Log:            log,
+		Tracker:   tracker,
+		Rules:     sources.TrackerRules{AllowedUsers: linear.AllowedUsers, Preset: preset, Projects: linear.Projects, Teams: linear.Teams},
+		Intake:    intake,
+		Store:     store,
+		Interval:  linear.Poll,
+		PublicURL: machinistConfig.Server.PublicURL,
+		Log:       log,
 	}, nil
 }
 
@@ -455,12 +454,11 @@ func githubIssuesPoller(machinistConfig config.Config, loaded *factory.Factory, 
 			Preset:               preset,
 			Repositories:         watched,
 		},
-		Intake:         intake,
-		Store:          store,
-		Interval:       ghIssues.PollInterval(),
-		MaxJobsPerHour: ghIssues.EffectiveMaxJobsPerHour(),
-		PublicURL:      machinistConfig.Server.PublicURL,
-		Log:            log,
+		Intake:    intake,
+		Store:     store,
+		Interval:  ghIssues.PollInterval(),
+		PublicURL: machinistConfig.Server.PublicURL,
+		Log:       log,
 	}, nil
 }
 

@@ -43,7 +43,6 @@ type GitHubIssuesSettings struct {
 	Pipeline        string   `json:"pipeline,omitempty"`
 	Preset          string   `json:"preset,omitempty"`
 	PollSeconds     int64    `json:"poll_seconds,omitempty"`
-	MaxJobsPerHour  int      `json:"max_jobs_per_hour,omitempty"`
 	Docs            string   `json:"docs"`
 }
 
@@ -98,7 +97,6 @@ func (s *Server) githubSettings(w http.ResponseWriter, r *http.Request, _ string
 		issues.Pipeline = pipeline
 		issues.Preset = pipeline
 		issues.PollSeconds = int64(ghIssues.PollInterval() / time.Second)
-		issues.MaxJobsPerHour = ghIssues.EffectiveMaxJobsPerHour()
 	}
 	settings := GitHubSettings{
 		Handle:       st.config.GitHub.Handle,
@@ -172,8 +170,7 @@ type LinearSettings struct {
 	Projects     []LinearProject `json:"projects"`
 	Teams        []LinearTeam    `json:"teams"`
 	// PollSeconds is how often Machinist asks Linear for new assignments.
-	PollSeconds    int64 `json:"poll_seconds,omitempty"`
-	MaxJobsPerHour int   `json:"max_jobs_per_hour,omitempty"`
+	PollSeconds int64 `json:"poll_seconds,omitempty"`
 	// CredentialEnv names the variables the app signs in with. While Linear is
 	// off, they are the ones the setup guide asks for.
 	CredentialEnv []string `json:"credential_env"`
@@ -229,7 +226,6 @@ func (s *Server) linearSettings(w http.ResponseWriter, _ *http.Request, _ string
 		}
 		sort.Slice(settings.Teams, func(a, b int) bool { return settings.Teams[a].Team < settings.Teams[b].Team })
 		settings.PollSeconds = int64(linear.Poll / time.Second)
-		settings.MaxJobsPerHour = linear.MaxJobsPerHour
 	}
 	writeJSON(w, http.StatusOK, settings)
 }

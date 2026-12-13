@@ -257,7 +257,7 @@ func TestLinearNeedsATokenAndATrigger(t *testing.T) {
 	if err == nil {
 		err = loaded.Linear.CheckCredentials()
 	}
-	if err != nil || loaded.Linear.Token != "lin_oauth_token" || loaded.Linear.MaxJobsPerHour != 20 || loaded.Linear.Poll != time.Minute {
+	if err != nil || loaded.Linear.Token != "lin_oauth_token" || loaded.Linear.Poll != time.Minute {
 		t.Fatalf("linear = %+v, err = %v", loaded.Linear, err)
 	}
 	writeTestFile(t, path, "linear:\n  app_user_id: app-user\n  allowed_users: [owain]\n  poll_interval: 2m\n  teams:\n    ENG: owner/repo\n")
@@ -524,7 +524,7 @@ func TestGitHubIssuesDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("minimal github_issues: %v", err)
 	}
 	gi := loaded.GitHubIssues
-	if !gi.Enabled() || gi.Label != "machinist" || gi.PollSeconds != 60 || gi.PollInterval() != 60*time.Second || gi.MaxJobsPerHour != 10 || gi.Token != "ghp_test_token" {
+	if !gi.Enabled() || gi.Label != "machinist" || gi.PollSeconds != 60 || gi.PollInterval() != 60*time.Second || gi.Token != "ghp_test_token" {
 		t.Fatalf("github_issues defaults = %+v", gi)
 	}
 	if strings.Join(gi.AllowedUsers, ",") != "alice,bob" || len(gi.Repositories) != 0 {
@@ -545,14 +545,13 @@ github_issues:
   repositories: [Owner/Two, owner/two]
   preset: fast
   poll_seconds: 30
-  max_jobs_per_hour: 5
 `)
 	loaded, err = LoadConfig(path)
 	if err != nil {
 		t.Fatalf("explicit github_issues: %v", err)
 	}
 	gi = loaded.GitHubIssues
-	if gi.Label != "auto-fix" || gi.InProgressLabel != "working" || gi.Preset != "fast" || gi.PollSeconds != 30 || gi.MaxJobsPerHour != 5 {
+	if gi.Label != "auto-fix" || gi.InProgressLabel != "working" || gi.Preset != "fast" || gi.PollSeconds != 30 {
 		t.Fatalf("explicit github_issues = %+v", gi)
 	}
 	if strings.Join(gi.Repositories, ",") != "owner/two" {
@@ -580,7 +579,8 @@ github_issues:
 		{"github:\n  repositories: [owner/one]\ngithub_issues:\n  allowed_users: [\"bad user\"]\n", "invalid GitHub login"},
 		{"github:\n  repositories: [owner/one]\ngithub_issues:\n  allowed_users: [alice]\n  poll_seconds: 5\n", "poll_seconds"},
 		{"github:\n  repositories: [owner/one]\ngithub_issues:\n  allowed_users: [alice]\n  poll_seconds: -1\n", "poll_seconds"},
-		{"github:\n  repositories: [owner/one]\ngithub_issues:\n  allowed_users: [alice]\n  max_jobs_per_hour: -1\n", "max_jobs_per_hour"},
+		// max_jobs_per_hour is gone: a config that still sets it names the key to remove.
+		{"github:\n  repositories: [owner/one]\ngithub_issues:\n  allowed_users: [alice]\n  max_jobs_per_hour: 10\n", "unknown key max_jobs_per_hour"},
 		{"github:\n  repositories: [owner/one]\ngithub_issues:\n  allowed_users: [alice]\n  repositories: [owner/other]\n", "must also be listed in github.repositories"},
 		{"github:\n  repositories: [owner/one]\ngithub_issues:\n  allowed_users: [alice]\n  repositories: [not-a-repo]\n", "invalid repository"},
 		{"github:\n  handle: bot\ngithub_issues:\n  allowed_users: [alice]\n", "github.repositories"},

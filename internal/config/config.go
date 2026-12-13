@@ -330,8 +330,6 @@ type Linear struct {
 	// work in, for issues whose project is not in Projects. An issue that
 	// matches neither is ignored, with a comment saying why.
 	Teams map[string]string `yaml:"teams"`
-	// MaxJobsPerHour caps the jobs Linear can start in any hour.
-	MaxJobsPerHour int `yaml:"max_jobs_per_hour"`
 	// PollInterval is how often Machinist asks Linear for new assignments,
 	// such as 60s. Poll holds it parsed.
 	PollInterval string        `yaml:"poll_interval"`
@@ -389,13 +387,11 @@ const (
 )
 
 const (
-	defaultLinearJobsPerHour       = 20
 	defaultLinearPoll              = time.Minute
 	minLinearPoll                  = 10 * time.Second
 	defaultGitHubIssuesLabel       = "machinist"
 	defaultGitHubIssuesPollSeconds = 60
 	minGitHubIssuesPollSeconds     = 10
-	defaultGitHubIssuesJobsPerHour = 10
 )
 
 var githubRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
@@ -421,8 +417,6 @@ type GitHubIssues struct {
 	Preset string `yaml:"preset"`
 	// PollSeconds is how often Machinist polls GitHub Issues, in seconds. Defaults to 60.
 	PollSeconds int `yaml:"poll_seconds"`
-	// MaxJobsPerHour caps the jobs GitHub Issues can start in any hour. Defaults to 10.
-	MaxJobsPerHour int `yaml:"max_jobs_per_hour"`
 	// Token is read from GH_TOKEN (or GITHUB_TOKEN) in the environment when github.app is not set.
 	Token string `yaml:"-"`
 }
@@ -453,14 +447,6 @@ func (g GitHubIssues) PollInterval() time.Duration {
 		return defaultGitHubIssuesPollSeconds * time.Second
 	}
 	return time.Duration(g.PollSeconds) * time.Second
-}
-
-// EffectiveMaxJobsPerHour returns the configured hourly job cap, or the default (10).
-func (g GitHubIssues) EffectiveMaxJobsPerHour() int {
-	if g.MaxJobsPerHour <= 0 {
-		return defaultGitHubIssuesJobsPerHour
-	}
-	return g.MaxJobsPerHour
 }
 
 // CheckCredentials reports whether GitHub Issues, when enabled, has a GitHub App
@@ -771,8 +757,7 @@ func applyGitHubIssuesDefaults(ghIssues GitHubIssues, github GitHub, getenv func
 		ghIssues.Repositories != nil ||
 		ghIssues.Pipeline != "" ||
 		ghIssues.Preset != "" ||
-		ghIssues.PollSeconds != 0 ||
-		ghIssues.MaxJobsPerHour != 0
+		ghIssues.PollSeconds != 0
 	if !configured {
 		return GitHubIssues{}, nil
 	}
@@ -820,13 +805,6 @@ func applyGitHubIssuesDefaults(ghIssues GitHubIssues, github GitHub, getenv func
 		ghIssues.PollSeconds = defaultGitHubIssuesPollSeconds
 	} else if ghIssues.PollSeconds < minGitHubIssuesPollSeconds {
 		return GitHubIssues{}, fmt.Errorf("github_issues: poll_seconds must be at least %d", minGitHubIssuesPollSeconds)
-	}
-
-	if ghIssues.MaxJobsPerHour < 0 {
-		return GitHubIssues{}, errors.New("github_issues: max_jobs_per_hour must be positive")
-	}
-	if ghIssues.MaxJobsPerHour == 0 {
-		ghIssues.MaxJobsPerHour = defaultGitHubIssuesJobsPerHour
 	}
 
 	if len(ghIssues.Repositories) > 0 {
@@ -931,12 +909,6 @@ func applyLinearDefaults(linear Linear, getenv func(string) string) (Linear, err
 		if strings.TrimSpace(team) == "" || strings.TrimSpace(repository) == "" {
 			return Linear{}, errors.New("linear: each team needs a key and a repository")
 		}
-	}
-	if linear.MaxJobsPerHour < 0 {
-		return Linear{}, errors.New("linear: max_jobs_per_hour must be positive")
-	}
-	if linear.MaxJobsPerHour == 0 {
-		linear.MaxJobsPerHour = defaultLinearJobsPerHour
 	}
 	return linear, nil
 }

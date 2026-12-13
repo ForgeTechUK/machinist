@@ -265,7 +265,6 @@ export function GitHubPage({ onSignedOut }) {
               </Fact>
               {(issues.pipeline || issues.preset) && <Fact name="Pipeline"><code>{issues.pipeline || issues.preset}</code></Fact>}
               {issues.poll_seconds > 0 && <Fact name="Poll interval">{pollLabel(issues.poll_seconds)}</Fact>}
-              {issues.max_jobs_per_hour > 0 && <Fact name="Limit">{issues.max_jobs_per_hour} jobs an hour</Fact>}
             </Facts>
           </>
           : <p className="page-note">
@@ -335,7 +334,6 @@ export function LinearPage({ onSignedOut }) {
         </Fact>
         <Fact name="Pipeline"><code>{linear.pipeline || linear.preset}</code></Fact>
         <Fact name="Poll interval">{pollLabel(linear.poll_seconds)}</Fact>
-        <Fact name="Limit">{linear.max_jobs_per_hour} jobs an hour</Fact>
         <Fact name="Sign-in" hint={linear.renews ? "Machinist gets and renews its own access token. The secret is never shown." : "A fixed access token, read from the environment. It is never shown."}><EnvNames names={linear.credential_env} /></Fact>
       </Facts>
       {projects.length > 0 && <section className="settings-section" aria-labelledby="linear-projects-title">

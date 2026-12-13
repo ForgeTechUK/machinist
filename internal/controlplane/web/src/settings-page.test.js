@@ -76,7 +76,7 @@ test("Settings: a new install opens on the overview, each page has a route, and 
       ],
     });
     if (url === "/api/v1/settings/linear") return reply(200, linear
-      ? { enabled: true, app_user_id: "app-1", allowed_users: ["alice@example.com"], preset: "default", teams: [], poll_seconds: 60, max_jobs_per_hour: 10, credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"], renews: true, docs: "https://example.com/linear.md#set-it-up" }
+      ? { enabled: true, app_user_id: "app-1", allowed_users: ["alice@example.com"], preset: "default", teams: [], poll_seconds: 60, credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"], renews: true, docs: "https://example.com/linear.md#set-it-up" }
       : { enabled: false, allowed_users: [], teams: [], credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"], renews: true, docs: "https://example.com/linear.md#set-it-up" });
     if (url === "/api/v1/tokens" && (!options.method || options.method === "GET")) return reply(200, { tokens });
     if (url === "/api/v1/tokens" && options.method === "POST") {
@@ -967,7 +967,6 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
             repositories: ["owner/app", "owner/docs"],
             preset: "default",
             poll_seconds: 60,
-            max_jobs_per_hour: 10,
             docs: "https://example.com/github-issues.md#set-it-up",
           }
         : {
@@ -988,7 +987,6 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
           projects: [{ project: "Machinist", repo: "owner/app" }],
           teams: [],
           poll_seconds: 60,
-          max_jobs_per_hour: 20,
           credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"],
           renews: true,
           docs: "https://example.com/linear.md#set-it-up",
@@ -1002,7 +1000,6 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
         projects: [{ project: "Machinist", repo: "owner/app" }],
         teams: [{ team: "ENG", repo: "owner/eng" }],
         poll_seconds: 60,
-        max_jobs_per_hour: 20,
         credential_env: ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"],
         renews: true,
         docs: "https://example.com/linear.md#set-it-up",
@@ -1075,7 +1072,7 @@ test("Settings surfaces gate/trigger presets, inputs/on_merge/runs_on, linear.pr
   assert.match(issuesSection(), /Allowed users.*alice.*bob/);
   assert.match(issuesSection(), /Pipeline.*default/);
   assert.match(issuesSection(), /Poll interval.*Every 1m/);
-  assert.match(issuesSection(), /Limit.*10 jobs an hour/);
+  assert.doesNotMatch(issuesSection(), /jobs an hour/);
 
   githubIssuesEnabled = false;
   await go("#/settings/overview");
