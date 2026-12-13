@@ -209,10 +209,19 @@ func TestRecordAgentListsEveryAgentInAStep(t *testing.T) {
 	RecordAgent(path, protocol.Agent{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"})
 	addUsage(path, Usage{Tokens: 5})
 	usage := readUsage(path)
-	want := []protocol.Agent{{Name: "revise", Harness: "claude"}, {Name: "review", Harness: "agy", Model: "gemini-4-neon-high"}}
-	if !slices.Equal(usage.Agents, want) || usage.Tokens != 15 || usage.Cost != 0.5 {
+	want := []protocol.Agent{{Name: "revise", Harness: "claude", Tokens: ptr(int64(10)), Cost: ptr(0.5)}, {Name: "review", Harness: "agy", Model: "gemini-4-neon-high", Tokens: ptr(int64(5)), Cost: ptr(0.0)}}
+	if !slices.EqualFunc(usage.Agents, want, sameAgent) || usage.Tokens != 15 || usage.Cost != 0.5 {
 		t.Fatalf("usage = %+v", usage)
 	}
+}
+
+func ptr[T any](value T) *T { return &value }
+
+// sameAgent compares agents by value, pointers included.
+func sameAgent(a, b protocol.Agent) bool {
+	return a.Name == b.Name && a.Harness == b.Harness && a.Model == b.Model &&
+		(a.Tokens == nil) == (b.Tokens == nil) && (a.Tokens == nil || *a.Tokens == *b.Tokens) &&
+		(a.Cost == nil) == (b.Cost == nil) && (a.Cost == nil || *a.Cost == *b.Cost)
 }
 
 func TestInstalledListsTheHarnessesOnPath(t *testing.T) {
@@ -236,8 +245,8 @@ func TestAStepShowsTheModelItsHarnessChoseAndAnUnknownCost(t *testing.T) {
 	RecordAgent(path, protocol.Agent{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"})
 	addUsage(path, Usage{Tokens: 5, CostUnknown: true, Model: "gemini-4-neon"})
 	usage := readUsage(path)
-	want := []protocol.Agent{{Name: "implement", Harness: "claude", Model: "claude-opus-5-5"}, {Name: "review", Harness: "agy", Model: "gemini-4-neon-high"}}
-	if !slices.Equal(usage.Agents, want) || usage.Tokens != 15 || usage.Cost != 0.5 || !usage.CostUnknown {
+	want := []protocol.Agent{{Name: "implement", Harness: "claude", Model: "claude-opus-5-5", Tokens: ptr(int64(10)), Cost: ptr(0.5)}, {Name: "review", Harness: "agy", Model: "gemini-4-neon-high", Tokens: ptr(int64(5))}}
+	if !slices.EqualFunc(usage.Agents, want, sameAgent) || usage.Tokens != 15 || usage.Cost != 0.5 || !usage.CostUnknown {
 		t.Fatalf("usage = %+v", usage)
 	}
 }

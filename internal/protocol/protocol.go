@@ -31,6 +31,9 @@ type PollRequest struct {
 	Probed bool   `json:"probed,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	Slots  int    `json:"slots,omitempty"`
+	// Hold is why the runner is not taking work now, such as a full disk.
+	// The control plane gives a runner that holds no run, and shows the reason.
+	Hold string `json:"hold,omitempty"`
 	// Out names the harnesses out of credit on this runner's machine, with
 	// when each comes back.
 	Out map[string]time.Time `json:"out,omitempty"`
@@ -256,6 +259,10 @@ type Agent struct {
 	Name    string `json:"name"`
 	Harness string `json:"harness"`
 	Model   string `json:"model,omitempty"`
+	// Tokens and Cost are what this agent's own invocation spent, from its
+	// harness's usage, beside the stage totals. Nil when it reported none.
+	Tokens *int64   `json:"tokens,omitempty"`
+	Cost   *float64 `json:"cost,omitempty"`
 }
 
 // Totals adds up the tokens and cost the stages reported. It returns nil for

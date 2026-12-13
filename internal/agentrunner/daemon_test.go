@@ -111,10 +111,16 @@ func (e executorFunc) Execute(ctx context.Context, request runner.RunRequest) ru
 
 func startDaemon(t *testing.T, plane *fakeControlPlane, slots int, executor Executor) (*Daemon, context.CancelFunc) {
 	t.Helper()
+	return startDaemonWith(t, plane, config.Runner{Slots: slots}, executor)
+}
+
+func startDaemonWith(t *testing.T, plane *fakeControlPlane, runnerConfig config.Runner, executor Executor) (*Daemon, context.CancelFunc) {
+	t.Helper()
 	server := httptest.NewServer(plane)
 	t.Cleanup(server.Close)
+	runnerConfig.DataDirectory = t.TempDir()
 	daemon := &Daemon{
-		config:            config.Runner{DataDirectory: t.TempDir(), Slots: slots},
+		config:            runnerConfig,
 		client:            NewClient(server.URL, "runner-token"),
 		executor:          executor,
 		log:               io.Discard,
@@ -1086,5 +1092,82 @@ func TestDaemonSendsTheStateAfterEachStep(t *testing.T) {
 	if len(plane.checkpoints) != 2 || plane.checkpoints[0].FailedStep != "review" || plane.checkpoints[1].FailedStep != "publish" ||
 		plane.checkpoints[1].ControlFiles["a.md"] != "publish" {
 		t.Fatalf("checkpoints sent = %+v", plane.checkpoints)
+	}
+}
+
+// A runner told to stop waits for the step it is running, and reports it.
+func TestDrainingDaemonLetsARunningStepFinish(t *testing.T) {
+	plane := newFakeControlPlane(fixtureRun)
+	started, release := make(chan struct{}), make(chan struct{})
+	_, stop := startDaemonWith(t, plane, config.Runner{Slots: 1, DrainTimeout: time.Minute}, executorFunc(func(ctx context.Context, _ runner.RunRequest) runner.RunResult {
+		close(started)
+		<-release
+		if ctx.Err() != nil {
+			return runner.RunResult{State: runner.StateCancelled}
+		}
+		return runner.RunResult{State: runner.StateSucceeded, Report: &protocol.Report{Outcome: "no_change", Summary: "Done"}}
+	}))
+	<-started
+	stop()
+	time.Sleep(50 * time.Millisecond)
+	polls := plane.polls.Load()
+	time.Sleep(50 * time.Millisecond)
+	if plane.polls.Load() != polls {
+		t.Fatal("a stopping runner claimed more work")
+	}
+	close(release)
+	waitDone(t, plane)
+	if got := plane.completion(fixtureRun).State; got != "succeeded" {
+		t.Fatalf("state = %s", got)
+	}
+}
+
+// A step still running at the drain limit is stopped and not reported, so
+// its lease expires and the run resumes from the last saved state.
+func TestDrainLimitStopsTheStepWithoutFailingTheRun(t *testing.T) {
+	plane := newFakeControlPlane(fixtureRun)
+	started, ready := make(chan struct{}), make(chan struct{})
+	var daemon *Daemon
+	daemon, stop := startDaemonWith(t, plane, config.Runner{Slots: 1, DrainTimeout: 100 * time.Millisecond}, executorFunc(func(ctx context.Context, _ runner.RunRequest) runner.RunResult {
+		<-ready
+		body, _ := json.Marshal(protocol.Checkpoint{FailedStep: "review"})
+		_ = os.MkdirAll(daemon.runDirectory(fixtureRun), 0o700)
+		_ = os.WriteFile(filepath.Join(daemon.runDirectory(fixtureRun), protocol.StepCheckpointFile), body, 0o600)
+		close(started)
+		<-ctx.Done()
+		return runner.RunResult{State: runner.StateCancelled}
+	}))
+	close(ready)
+	<-started
+	stop()
+	waitFor(t, func() bool {
+		plane.mu.Lock()
+		defer plane.mu.Unlock()
+		return len(plane.checkpoints) > 0
+	})
+	select {
+	case id := <-plane.done:
+		t.Fatalf("run %s was reported complete", id)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// A runner short of disk polls with the reason, so its runs stay queued.
+func TestDaemonHoldReasonFollowsFreeSpace(t *testing.T) {
+	daemon := &Daemon{config: config.Runner{MinFreeGB: 20}}
+	if daemon.hold() != "" {
+		t.Fatal("held with no way to tell")
+	}
+	daemon.free = func(string) (uint64, bool) { return 5 << 30, true }
+	if got := daemon.hold(); !strings.Contains(got, "not enough free disk: 5.0 GB left, 20 GB needed") {
+		t.Fatalf("hold = %q", got)
+	}
+	daemon.free = func(string) (uint64, bool) { return 20 << 30, true }
+	if got := daemon.hold(); got != "" {
+		t.Fatalf("hold = %q at the floor", got)
+	}
+	daemon.free = func(string) (uint64, bool) { return 0, false }
+	if got := daemon.hold(); got != "" {
+		t.Fatalf("hold = %q when free space is unknown", got)
 	}
 }

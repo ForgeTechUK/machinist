@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const runnerBase = "control_plane: http://10.0.0.5:7331\ntoken_file: runner.token\n"
@@ -51,6 +52,22 @@ func TestLoadRunnerDefaultsSlotsTokenAndDataDirectory(t *testing.T) {
 	}
 	if runner.Slots != 1 || runner.DataDirectory != filepath.Join(directory, ".machinist", "runner") || runner.TokenFile != filepath.Join(directory, ".machinist", "runner.token") {
 		t.Fatalf("runner = %+v", runner)
+	}
+}
+
+func TestLoadRunnerDrainAndDiskFloorDefaultsAndOptions(t *testing.T) {
+	runner, _, err := loadRunnerBody(t, "control_plane: http://10.0.0.5:7331\n")
+	if err != nil || runner.DrainTimeout != DefaultDrainTimeout || runner.MinFreeGB != DefaultMinFreeGB {
+		t.Fatalf("runner = %+v, %v", runner, err)
+	}
+	runner, _, err = loadRunnerBody(t, "control_plane: http://10.0.0.5:7331\ndrain_timeout: 45m\nmin_free_gb: 50\n")
+	if err != nil || runner.DrainTimeout != 45*time.Minute || runner.MinFreeGB != 50 {
+		t.Fatalf("runner = %+v, %v", runner, err)
+	}
+	for _, body := range []string{"drain_timeout: -1m\n", "min_free_gb: -1\n"} {
+		if _, _, err := loadRunnerBody(t, "control_plane: http://10.0.0.5:7331\n"+body); err == nil {
+			t.Fatalf("%q accepted", body)
+		}
 	}
 }
 

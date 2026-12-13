@@ -29,6 +29,9 @@ type Runner struct {
 	// paid harnesses are all out. The control plane keeps them in memory.
 	Out     map[string]time.Time `json:"out,omitempty"`
 	Reduced int                  `json:"reduced,omitempty"`
+	// Hold is why the runner took no work on its last poll, such as a full
+	// disk. The runs it would take stay queued.
+	Hold string `json:"hold,omitempty"`
 }
 
 // RunnerJob is one run a runner is doing, with the step it is on and the
