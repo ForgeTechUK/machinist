@@ -797,14 +797,16 @@ func pausedAtBatch(t *testing.T) (*Engine, *githubPRs, tickets.Ticket) {
 }
 
 // parkAtBatch runs a job that publishes its pull request and then parks at
-// the batch gate, with FindPR answered by github.
+// the batch gate, with FindPR answered by github. The gate says approve:
+// false, as a merge queue's does, which stops a person's Approve but not its
+// labels.
 func parkAtBatch(t *testing.T, github *githubPRs) (*Engine, *githubPRs, tickets.Ticket) {
 	t.Helper()
 	e := newEngine(t)
 	e.Factory = &factory.Factory{Presets: map[string]factory.Preset{"default": {Name: "default", Steps: []runner.Step{
 		{Name: "checkout", Run: "checkout.sh"},
 		{Name: "ci", Run: "ci.sh"},
-		{Name: "batch", Gate: &runner.Gate{Message: "Waiting for the batch", ResumeOn: map[string]string{"queue:failed": "fix"}}},
+		{Name: "batch", Gate: &runner.Gate{Message: "Waiting for the batch", ResumeOn: map[string]string{"queue:failed": "fix"}, NoApprove: true}},
 		{Name: "fix", Run: "fix.sh"},
 	}}}}
 	e.FindPR = github.find

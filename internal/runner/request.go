@@ -20,6 +20,10 @@ type Gate struct {
 	// label on the job's pull request, or "merged" or "closed" when it
 	// merges or closes, names the later step the job resumes from.
 	ResumeOn map[string]string `json:"resume_on,omitempty"`
+	// NoApprove, set by approve: false, refuses a person's Approve: the gate
+	// resumes only on resume_on or the control plane's resume call, as a
+	// merge queue's gate must. Deny and cancel still end the job.
+	NoApprove bool `json:"no_approve,omitempty"`
 }
 
 // Trigger starts a downstream preset as a linked child job when this step runs.

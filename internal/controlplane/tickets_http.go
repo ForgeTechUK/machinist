@@ -700,6 +700,9 @@ func (s *Server) nextAfterGate(existing tickets.Ticket, gateStep string) (string
 	if preset.Steps[gateIdx].Gate == nil {
 		return "", fmt.Errorf("%w: step %q in pipeline %q is no longer a gate; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
 	}
+	if preset.Steps[gateIdx].Gate.NoApprove {
+		return "", fmt.Errorf("%w: gate %q does not take a person's approval (approve: false); it resumes on its resume_on labels or the resume call, or deny or cancel the job", errGateUnresumable, gateStep)
+	}
 	if gateIdx+1 >= len(preset.Steps) {
 		return "", fmt.Errorf("%w: gate step %q has no following step in pipeline %q; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
 	}

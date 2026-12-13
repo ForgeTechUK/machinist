@@ -66,6 +66,11 @@ func TestPresetsEqualComparesGateValues(t *testing.T) {
 		t.Fatal("presetsEqual failed to detect gate details change")
 	}
 
+	noApprove := makePreset(&runner.Gate{Message: "Promote?", TimeoutMillis: (24 * time.Hour).Milliseconds(), Details: "smoke.md", NoApprove: true})
+	if presetsEqual(a, noApprove) {
+		t.Fatal("presetsEqual failed to detect gate approve change")
+	}
+
 	f := makePreset(nil)
 	if presetsEqual(a, f) {
 		t.Fatal("presetsEqual failed to detect gate vs nil gate difference")

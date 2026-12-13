@@ -1190,3 +1190,55 @@ steps:
 		t.Fatalf("resume_on to an earlier step: err = %v", err)
 	}
 }
+
+func TestGateApproveFalseLeavesResumeToTheCallOrLabels(t *testing.T) {
+	files := map[string]string{
+		"presets/ship.yaml": `description: Waits for the merge queue.
+steps:
+  - name: checkout
+    run: checkout.sh
+  - name: queue
+    gate:
+      message: Waiting for the merge queue
+      approve: false
+      resume_on:
+        queue:failed: fix
+  - name: fix
+    run: fix.sh
+`,
+		"presets/ship-later.yaml": `description: Waits for the merge queue, with its own message.
+extends: ship
+steps:
+  - name: queue
+    gate:
+      message: Waiting for the merge queue, later
+`,
+		"presets/review.yaml": `description: A person reviews.
+steps:
+  - name: checkout
+    run: checkout.sh
+  - name: review
+    gate: Ship it?
+  - name: ship
+    run: ship.sh
+`,
+	}
+	loaded, err := Load(writeFiles(t, files))
+	if err != nil {
+		t.Fatalf("Load() err = %v", err)
+	}
+	if gate := loaded.Presets["ship"].Steps[1].Gate; gate == nil || !gate.NoApprove {
+		t.Fatalf("ship gate = %+v, want NoApprove", gate)
+	}
+	if gate := loaded.Presets["ship-later"].Steps[1].Gate; gate == nil || !gate.NoApprove || gate.Message != "Waiting for the merge queue, later" {
+		t.Fatalf("extended gate = %+v, want NoApprove kept from the base", gate)
+	}
+	if gate := loaded.Presets["review"].Steps[1].Gate; gate == nil || gate.NoApprove {
+		t.Fatalf("review gate = %+v, want a person's Approve to count", gate)
+	}
+
+	files["presets/ship.yaml"] = strings.Replace(files["presets/ship.yaml"], "approve: false", "approve: maybe", 1)
+	if _, err := Load(writeFiles(t, files)); err == nil || !strings.Contains(err.Error(), "gate approve must be true or false") {
+		t.Fatalf("approve: maybe: err = %v", err)
+	}
+}
