@@ -11,7 +11,6 @@ import (
 	machinistexamples "github.com/owainlewis/machinist/examples"
 	"github.com/owainlewis/machinist/internal/config"
 	"github.com/owainlewis/machinist/internal/factory"
-	"github.com/owainlewis/machinist/internal/githubapp"
 	"github.com/owainlewis/machinist/internal/tickets"
 )
 
@@ -285,10 +284,16 @@ func assertStarterFactoryAndTokenWork(t *testing.T, directory string) {
 	if len(loaded.Presets["default"].Steps) != 5 || len(loaded.Presets) != 1 || len(loaded.Automations) != 0 {
 		t.Fatalf("factory = %+v", loaded)
 	}
-	// A GitHub App token lasts an hour, and the control plane refuses a preset
-	// that could outlive it.
-	if timeout := loaded.Presets["default"].Timeout; timeout == 0 || timeout > githubapp.TokenLifetime {
-		t.Fatalf("default preset timeout = %s, want at most %s", timeout, githubapp.TokenLifetime)
+	// The starter pipeline sets no deadline: a run lasts until its steps
+	// finish. Docker and Kubernetes runners, which cannot renew a GitHub App
+	// token, give it the token's hour themselves.
+	if timeout := loaded.Presets["default"].Timeout; timeout != 0 {
+		t.Fatalf("default preset timeout = %s, want none", timeout)
+	}
+	for _, step := range loaded.Presets["default"].Steps {
+		if step.TimeoutMillis != 0 {
+			t.Fatalf("step %s timeout = %dms, want none", step.Name, step.TimeoutMillis)
+		}
 	}
 	machinistConfig, err := config.LoadConfig(filepath.Join(directory, "config.yaml"))
 	if err != nil {
