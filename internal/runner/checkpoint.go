@@ -55,7 +55,7 @@ func stepIndex(steps []Step, name string) int {
 // working tree changes, and $MACHINIST_DIR control files (plus any extra
 // filenames such as a gate's details file). Returns an error if any required
 // file or git snapshot fails, or if the total checkpoint exceeds
-// protocol.MaxPatchBytes.
+// protocol.MaxCheckpointBytes.
 func captureCheckpoint(workspace Workspace, branch, baseBranch, failedStep string, extraControlFiles ...string) (*protocol.Checkpoint, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkpointCommandTimeout)
 	defer cancel()
@@ -99,8 +99,10 @@ func captureCheckpoint(workspace Workspace, branch, baseBranch, failedStep strin
 		}
 	}
 
-	if cp.SizeBytes() > protocol.MaxPatchBytes {
-		return nil, fmt.Errorf("%w (%d bytes; limit is %d bytes)", errCheckpointTooLarge, cp.SizeBytes(), protocol.MaxPatchBytes)
+	if size := cp.SizeBytes(); size > protocol.MaxCheckpointBytes {
+		control := size - len(cp.Patch) - len(cp.Worktree)
+		return nil, fmt.Errorf("%w (%d bytes: commits %d, uncommitted %d, control files %d packed; limit is %d bytes)",
+			errCheckpointTooLarge, size, len(cp.Patch), len(cp.Worktree), control, protocol.MaxCheckpointBytes)
 	}
 	return cp, nil
 }
@@ -202,7 +204,7 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 // (protocol.FactoryDirs) and hidden ones. A log keeps only its
 // end (protocol.CheckpointLogTail). Nothing is dropped silently: a file that
 // can't be kept (not text, an unsafe name, unreadable) fails the checkpoint,
-// and the caller's MaxPatchBytes check fails one that is too large.
+// and the caller's MaxCheckpointBytes check fails one that is too large.
 // extraFiles must exist as safe names; they are checkpointed like the rest
 // (a gate's details file).
 func readCheckpointControlFiles(control string, extraFiles ...string) (map[string]string, error) {
@@ -474,7 +476,7 @@ func captureCommitPatch(ctx context.Context, workspace Workspace, env []string, 
 			return "", "", nil, err
 		}
 	}
-	patch, err := gitStdoutLimited(ctx, workspace.Directory, env, protocol.MaxPatchBytes, "format-patch", "--stdout", "--binary", commitRange)
+	patch, err := gitStdoutLimited(ctx, workspace.Directory, env, protocol.MaxCheckpointBytes, "format-patch", "--stdout", "--binary", commitRange)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -526,7 +528,7 @@ func captureWorktreePatch(ctx context.Context, dir string, env []string) ([]byte
 	if _, err := gitStdout(ctx, dir, indexEnv, "add", "-A"); err != nil {
 		return nil, err
 	}
-	return gitStdoutLimited(ctx, dir, indexEnv, protocol.MaxPatchBytes, "diff", "--cached", "--binary", "HEAD")
+	return gitStdoutLimited(ctx, dir, indexEnv, protocol.MaxCheckpointBytes, "diff", "--cached", "--binary", "HEAD")
 }
 
 func gitStdout(ctx context.Context, dir string, env []string, args ...string) (string, error) {

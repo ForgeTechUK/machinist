@@ -94,11 +94,11 @@ func TestReceiveAllowsLargeCheckpointAndRejectsOversize(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects request larger than 16 MiB", func(t *testing.T) {
+	t.Run("rejects a request over the limit", func(t *testing.T) {
 		directory := t.TempDir()
-		oversize := `"` + strings.Repeat("x", 16<<20) + `"`
+		oversize := `"` + strings.Repeat("x", maxRequest) + `"`
 		if err := Receive(strings.NewReader(oversize), directory); err == nil {
-			t.Fatal("expected Receive to reject >16 MiB payload")
+			t.Fatal("expected Receive to reject a payload over the limit")
 		}
 		if _, err := os.Stat(filepath.Join(directory, "ready")); err == nil {
 			t.Fatal("oversize request marked ready")

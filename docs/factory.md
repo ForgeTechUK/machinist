@@ -296,7 +296,7 @@ How pause and resume work:
 1. **Checkpoint and pause:** When a runner reaches a `gate` step, it reads any configured
    `details` file and captures a workspace checkpoint containing the pinned base commit SHA,
    commits beyond that base, uncommitted worktree changes, Machinist control files, and the
-   `details` file. Unlike failure checkpoints, if a gate checkpoint exceeds `4 MiB` or the git
+   `details` file. Unlike failure checkpoints, if a gate checkpoint exceeds `64 MiB` (`protocol.MaxCheckpointBytes`) or the git
    snapshot fails, the run fails immediately instead of parking an unresumable job. Otherwise the
    runner frees its slot, deletes its workspace, and the control plane moves the job to `waiting`.
 2. **Notifications and visibility:** Waiting jobs appear in the Board's **Review** column with a
@@ -785,7 +785,7 @@ to stderr.
 Every run carries the factory's `agents/`, `prompts/` and `scripts/` to the runner, so they
 work on any runner, local or Kubernetes. They are written under `$MACHINIST_DIR`, and
 `$MACHINIST_DIR/scripts` is first on `PATH`, so a step runs a script by its file name.
-Together they must be under 4 MiB.
+Together they must be under 4 MiB. A checkpoint never keeps them: a resumed run gets the live factory's copies.
 
 `prompts/rules.md` holds the rules for every agent: run headless, record guesses in
 `assumptions.md`, follow the repository's instructions. `scripts/checkout.sh` clones the

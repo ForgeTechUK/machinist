@@ -123,7 +123,7 @@ func IsFactoryFile(name string) bool {
 
 // CheckpointLogTail is how much of a log (*.log) a checkpoint keeps: its last
 // part, marked, so a long log doesn't crowd out the state. Any other file is
-// kept whole, and a checkpoint that would pass MaxPatchBytes, packed, fails loudly.
+// kept whole, and a checkpoint that would pass MaxCheckpointBytes, packed, fails loudly.
 const CheckpointLogTail = MaxControlFileBytes
 
 // CheckpointLogCut starts a log the checkpoint kept only the end of.
@@ -145,7 +145,7 @@ func ValidControlFilePath(name string) bool {
 }
 
 // Checkpoint is the workspace state saved when a step after checkout fails or
-// pauses at a gate, bounded to MaxPatchBytes in total payload size, with its
+// pauses at a gate, bounded to MaxCheckpointBytes in total payload size, with its
 // control files gzipped (checkpoint_json.go).
 type Checkpoint struct {
 	FailedStep   string            `json:"failed_step"`
@@ -228,8 +228,17 @@ const (
 	// PatchFile is where a step leaves the job's change, in the control
 	// directory, when it could not push it. machinist push writes it.
 	PatchFile = "change.patch"
-	// MaxPatchBytes caps a saved patch. A larger one is not kept.
+	// MaxPatchBytes caps a saved patch (change.patch). A larger one is not kept.
 	MaxPatchBytes = 4 << 20
+	// MaxCheckpointBytes caps a checkpoint: its commits, its uncommitted diff
+	// and its packed control files together. It is its own limit, well above
+	// a patch's: a big job (#3929, 49 review findings over three revise
+	// batches) passed 4 MiB just when it most needed to resume, and a job that
+	// can't checkpoint throws its work away (Martyn, 13 Dec).
+	MaxCheckpointBytes = 64 << 20
+	// MaxCheckpointWireBytes bounds a body that carries a checkpoint: base64
+	// grows it by a third, with room for the rest of the body.
+	MaxCheckpointWireBytes = 2 * MaxCheckpointBytes
 	// MaxControlFileBytes caps a single control file read from $MACHINIST_DIR
 	// (such as result.md or a gate's details file).
 	MaxControlFileBytes = 64 << 10

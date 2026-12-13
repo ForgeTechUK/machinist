@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -362,7 +363,7 @@ func TestGateFailsClosedWhenCheckpointExceedsMaxPatchBytes(t *testing.T) {
 	bare := initBareRemote(t)
 	req := stepsRequest(
 		Step{Name: "checkout", Run: checkoutScript(bare)},
-		Step{Name: "huge", Run: `dd if=/dev/urandom of=blob.bin bs=1048576 count=5 2>/dev/null`},
+		Step{Name: "huge", Run: fmt.Sprintf(`dd if=/dev/urandom of=blob.bin bs=1048576 count=%d 2>/dev/null`, protocol.MaxCheckpointBytes>>20+1)},
 		Step{Name: "approve", Gate: &Gate{Message: "Approve huge workspace?"}},
 		Step{Name: "finish", Run: `true`},
 	)

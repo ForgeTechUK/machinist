@@ -9,9 +9,9 @@ import (
 )
 
 // MaxCheckpointControlBytes caps a checkpoint's control files once
-// unpacked. They travel gzipped, so MaxPatchBytes bounds what is sent; this
-// bounds what a small body may unpack to.
-const MaxCheckpointControlBytes = 16 * MaxPatchBytes
+// unpacked. They travel gzipped, so MaxCheckpointBytes bounds what is sent;
+// this bounds what a small body may unpack to.
+const MaxCheckpointControlBytes = 4 * MaxCheckpointBytes
 
 // checkpointWire is a Checkpoint as JSON. Its control files travel as one
 // gzipped JSON object: a job's state is mostly JSON, which packs about ten

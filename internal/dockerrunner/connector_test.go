@@ -1112,9 +1112,9 @@ func TestReadRequestAllowsLargeCheckpointAndRejectsOversize(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects request larger than 16 MiB", func(t *testing.T) {
+	t.Run("rejects a request over the limit", func(t *testing.T) {
 		exchange := t.TempDir()
-		oversize := `"` + strings.Repeat("x", 16<<20) + `"`
+		oversize := `"` + strings.Repeat("x", maxRequestBytes) + `"`
 		if err := os.WriteFile(filepath.Join(exchange, "request.json"), []byte(oversize), 0o600); err != nil {
 			t.Fatal(err)
 		}

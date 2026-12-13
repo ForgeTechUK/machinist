@@ -175,7 +175,7 @@ func (c Connector) runJob(ctx context.Context, name string, request runner.RunRe
 		return result, fmt.Errorf("%w%s", err, c.prepareLog(ctx, pod))
 	}
 	// The result carries a saved patch and optional failure checkpoint, base64 in JSON, besides the rest.
-	body, err = c.command(ctx, nil, 1<<20+3*protocol.MaxPatchBytes, "exec", pod, "-c", "agent", "--", "cat", "/exchange/result.json")
+	body, err = c.command(ctx, nil, 1<<20+2*protocol.MaxPatchBytes+protocol.MaxCheckpointWireBytes, "exec", pod, "-c", "agent", "--", "cat", "/exchange/result.json")
 	if err != nil {
 		return result, err
 	}

@@ -625,8 +625,8 @@ func (e *Engine) SaveStepCheckpoint(ctx context.Context, runID string, cp protoc
 	if cp.FailedStep == "" {
 		return fmt.Errorf("%w: the checkpoint names no step to resume from", ErrInvalidCompletion)
 	}
-	if cp.SizeBytes() > protocol.MaxPatchBytes {
-		return fmt.Errorf("%w: the checkpoint is larger than %d bytes", ErrInvalidCompletion, protocol.MaxPatchBytes)
+	if cp.SizeBytes() > protocol.MaxCheckpointBytes {
+		return fmt.Errorf("%w: the checkpoint is larger than %d bytes", ErrInvalidCompletion, protocol.MaxCheckpointBytes)
 	}
 	for name := range cp.ControlFiles {
 		if !protocol.ValidControlFilePath(name) {
@@ -646,8 +646,8 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 	if len(completion.Patch) > protocol.MaxPatchBytes {
 		return fmt.Errorf("%w: the patch is larger than %d bytes", ErrInvalidCompletion, protocol.MaxPatchBytes)
 	}
-	if completion.Checkpoint != nil && completion.Checkpoint.SizeBytes() > protocol.MaxPatchBytes {
-		return fmt.Errorf("%w: the checkpoint is larger than %d bytes", ErrInvalidCompletion, protocol.MaxPatchBytes)
+	if completion.Checkpoint != nil && completion.Checkpoint.SizeBytes() > protocol.MaxCheckpointBytes {
+		return fmt.Errorf("%w: the checkpoint is larger than %d bytes", ErrInvalidCompletion, protocol.MaxCheckpointBytes)
 	}
 	if len(completion.GateDetails) > protocol.MaxControlFileBytes {
 		return fmt.Errorf("%w: gate details is larger than %d bytes", ErrInvalidCompletion, protocol.MaxControlFileBytes)

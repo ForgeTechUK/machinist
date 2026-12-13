@@ -37,7 +37,7 @@ const (
 	runtimeCheckTimeout   = 30 * time.Second
 	probeTimeout          = 30 * time.Second
 	defaultTailInterval   = 100 * time.Millisecond
-	maxResultBytes        = 1<<20 + 3*protocol.MaxPatchBytes
+	maxResultBytes        = 1<<20 + 2*protocol.MaxPatchBytes + protocol.MaxCheckpointWireBytes
 	maxEventLineBytes     = 1 << 20
 	maxDiagnosticBytes    = 4096
 	defaultNonRootUID     = 1000
@@ -786,10 +786,10 @@ func forwardStepCheckpoint(exchangeRoot *os.Root, relSrc, dst string) {
 	if have, err := os.Stat(dst); err == nil && !info.ModTime().After(have.ModTime()) {
 		return
 	}
-	if info.Size() > 2*protocol.MaxPatchBytes {
+	if info.Size() > protocol.MaxCheckpointWireBytes {
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(file, 2*protocol.MaxPatchBytes+1))
+	body, err := io.ReadAll(io.LimitReader(file, protocol.MaxCheckpointWireBytes+1))
 	if err != nil {
 		return
 	}

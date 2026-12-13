@@ -36,7 +36,7 @@ func TestEngineCheckpointAssignAndFullRerun(t *testing.T) {
 	// Oversized checkpoint is rejected with ErrInvalidCompletion.
 	oversized := &protocol.Checkpoint{
 		FailedStep: "review",
-		Patch:      make([]byte, protocol.MaxPatchBytes+1),
+		Patch:      make([]byte, protocol.MaxCheckpointBytes+1),
 	}
 	if err := e.Complete(t.Context(), req1.RunID, protocol.Completion{
 		State:      tickets.RunFailed,

@@ -290,7 +290,7 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			if cpErr != nil {
 				entry.State = string(StateFailed)
 				if errors.Is(cpErr, errCheckpointTooLarge) {
-					entry.Error = fmt.Sprintf("cannot pause at gate %s: workspace checkpoint exceeds the %d MiB limit (%v)", step.Name, protocol.MaxPatchBytes>>20, cpErr)
+					entry.Error = fmt.Sprintf("cannot pause at gate %s: workspace checkpoint exceeds the %d MiB limit (%v)", step.Name, protocol.MaxCheckpointBytes>>20, cpErr)
 				} else {
 					entry.Error = fmt.Sprintf("cannot pause at gate %s: capture workspace checkpoint: %v", step.Name, cpErr)
 				}

@@ -11,15 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/owainlewis/machinist/internal/protocol"
 	"github.com/owainlewis/machinist/internal/runner"
 )
 
 const (
 	MaxLog = 10 << 20
-	// maxRequest bounds request.json sent to the init container: 4 MiB of
-	// factory files plus a 4 MiB raw checkpoint (~5.33 MiB base64 in JSON) and
-	// headroom, safely below agentrunner.Client's 32 MiB response cap.
-	maxRequest = 16 << 20
+	// maxRequest bounds request.json sent to the init container: factory
+	// files plus a checkpoint in base64 (protocol.MaxCheckpointWireBytes) and
+	// headroom, as agentrunner.Client's response cap allows.
+	maxRequest = protocol.MaxCheckpointWireBytes + 16<<20
 )
 
 // SourceDirectory holds the workspace. The emptyDir mount above it is
