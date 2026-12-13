@@ -2587,16 +2587,16 @@ func (s *Store) ExpireLeases(ctx context.Context) (int64, error) {
 		// A run that saved the state after a step resumes from the step
 		// after it, not from the start: its job's next run takes that
 		// checkpoint (QueueRun reads the ticket's resume fields).
-		rows, err := tx.QueryContext(ctx, `SELECT runs.id,runs.ticket_id,run_checkpoints.failed_step FROM runs
+		rows, err := tx.QueryContext(ctx, `SELECT runs.id,runs.ticket_id FROM runs
 		  JOIN run_checkpoints ON run_checkpoints.run=runs.id WHERE runs.status=? AND runs.ended_at=?`, RunInterrupted, now)
 		if err != nil {
 			return err
 		}
-		type resume struct{ run, ticket, step string }
+		type resume struct{ run, ticket string }
 		var resumes []resume
 		for rows.Next() {
 			var r resume
-			if err := rows.Scan(&r.run, &r.ticket, &r.step); err != nil {
+			if err := rows.Scan(&r.run, &r.ticket); err != nil {
 				_ = rows.Close()
 				return err
 			}
@@ -2606,14 +2606,29 @@ func (s *Store) ExpireLeases(ctx context.Context) (int64, error) {
 			return err
 		}
 		for _, r := range resumes {
-			if _, err := tx.ExecContext(ctx, `UPDATE tickets SET resume_from_step=?,resume_checkpoint_run=? WHERE id=? AND state=?`,
-				r.step, r.run, r.ticket, StateWorking); err != nil {
+			if err := resumeFromRunCheckpoint(ctx, tx, r.ticket, r.run); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	return expired, err
+}
+
+// resumeFromRunCheckpoint points a working ticket's next run at the
+// checkpoint runID saved, if it saved one. Without one the ticket keeps the
+// resume fields it had, so a resumed run that is interrupted before its
+// first step checkpoint resumes from the same checkpoint again.
+func resumeFromRunCheckpoint(ctx context.Context, q querier, ticketID, runID string) error {
+	var step string
+	err := q.QueryRowContext(ctx, `SELECT failed_step FROM run_checkpoints WHERE run=?`, runID).Scan(&step)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `UPDATE tickets SET resume_from_step=?,resume_checkpoint_run=? WHERE id=? AND state=?`, step, runID, ticketID, StateWorking)
+	return err
 }
 
 // SaveStepCheckpoint keeps the state a running run saved after a step that
@@ -2714,9 +2729,14 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 			}
 		}
 		// The run's last step checkpoint, if it sent one, is superseded: by
-		// the completion's own checkpoint, or by the run having ended.
-		if _, err = tx.ExecContext(ctx, `DELETE FROM run_checkpoints WHERE run=?`, run.ID); err != nil {
-			return err
+		// the completion's own checkpoint, or by the run having ended. A run
+		// whose runner stopped it keeps it, as one that lost its lease does,
+		// so its job resumes from the step after the last one that finished.
+		interrupted := isTurn && status == RunInterrupted
+		if !interrupted || completion.Checkpoint != nil {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM run_checkpoints WHERE run=?`, run.ID); err != nil {
+				return err
+			}
 		}
 		if completion.Checkpoint != nil && !run.CancelRequested {
 			if err = insertRunCheckpoint(ctx, tx, run.ID, completion.Checkpoint); err != nil {
@@ -2753,6 +2773,11 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 		}
 		if err = applyTransition(ctx, tx, ticket, transition, now, terminalRunStatus(status)); err != nil {
 			return err
+		}
+		if interrupted && transition.State == StateWorking {
+			if err = resumeFromRunCheckpoint(ctx, tx, ticket.ID, run.ID); err != nil {
+				return err
+			}
 		}
 		if transition.State != StateDone && transition.State != StateCancelled {
 			if (status == RunWaiting && transition.State == StateWaiting) ||

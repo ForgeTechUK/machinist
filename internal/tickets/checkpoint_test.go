@@ -298,3 +298,83 @@ func TestResumedRunCheckpointRetentionByCompletionStatus(t *testing.T) {
 		}
 	})
 }
+
+// F42: a run its runner stopped (a restart, or the drain limit passing)
+// reports itself interrupted or cancelled with no checkpoint of its own. Its
+// job resumes from the step after the last one that finished, with the state
+// that step saved, as it does when the run loses its lease.
+func TestAStoppedRunResumesFromItsLastStepCheckpoint(t *testing.T) {
+	for _, status := range []string{RunInterrupted, RunCancelled} {
+		t.Run(status, func(t *testing.T) {
+			store := openStore(t)
+			ticket := createTicket(t, store, "api:stopped:"+status)
+			stopped := claimRun(t, store, ticket)
+			for _, cp := range []protocol.Checkpoint{
+				{FailedStep: "implement", HeadSHA: "aaa"},
+				{FailedStep: "review", HeadSHA: "bbb", ControlFiles: map[string]string{"plan.md": "two\n"}},
+			} {
+				if err := store.SaveStepCheckpoint(t.Context(), stopped.Run.ID, &cp); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			updated, transitioned, err := store.CompleteRun(t.Context(), RunCompletion{RunID: stopped.Run.ID, Status: status, FailedStep: "review"}, completeTo(StateWorking))
+			if err != nil || !transitioned || updated.State != StateWorking {
+				t.Fatalf("CompleteRun = (%+v, %v, %v)", updated, transitioned, err)
+			}
+			run, err := store.Run(t.Context(), stopped.Run.ID)
+			if err != nil || run.Status != RunInterrupted || !run.Checkpoint {
+				t.Fatalf("stopped run = %+v, err = %v; want interrupted with its step checkpoint", run, err)
+			}
+
+			resumed := claimRun(t, store, ticket)
+			if resumed.Run.ResumeFromStep != "review" || resumed.Run.CheckpointRunID != stopped.Run.ID {
+				t.Fatalf("resumed run = %+v, want resume from review/%s", resumed.Run, stopped.Run.ID)
+			}
+			cp, err := store.RunCheckpoint(t.Context(), resumed.Run.CheckpointRunID)
+			if err != nil || cp.FailedStep != "review" || cp.HeadSHA != "bbb" || cp.ControlFiles["plan.md"] != "two\n" {
+				t.Fatalf("resumed checkpoint = %+v, err = %v; want the last step's", cp, err)
+			}
+
+			// Stopped again before it saved a step of its own, the job
+			// resumes from the same checkpoint once more.
+			if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: resumed.Run.ID, Status: status}, completeTo(StateWorking)); err != nil {
+				t.Fatal(err)
+			}
+			again := claimRun(t, store, ticket)
+			if again.Run.ResumeFromStep != "review" || again.Run.CheckpointRunID != stopped.Run.ID {
+				t.Fatalf("run after a second stop = %+v, want resume from review/%s", again.Run, stopped.Run.ID)
+			}
+			if cp, err := store.RunCheckpoint(t.Context(), stopped.Run.ID); err != nil || cp.HeadSHA != "bbb" {
+				t.Fatalf("checkpoint after a second stop = %+v, err = %v", cp, err)
+			}
+
+			// A run that finishes clears what the job resumed from.
+			if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: again.Run.ID, Status: RunSucceeded}, completeTo(StateDone)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.RunCheckpoint(t.Context(), stopped.Run.ID); err == nil {
+				t.Fatal("a done job kept the stopped run's checkpoint")
+			}
+		})
+	}
+}
+
+// A run someone cancelled keeps no step checkpoint: its job doesn't go on.
+func TestACancelledRunDropsItsStepCheckpoint(t *testing.T) {
+	store := openStore(t)
+	ticket := createTicket(t, store, "api:cancelled")
+	claim := claimRun(t, store, ticket)
+	if err := store.SaveStepCheckpoint(t.Context(), claim.Run.ID, &protocol.Checkpoint{FailedStep: "review", HeadSHA: "bbb"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Cancel(t.Context(), ticket.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: claim.Run.ID, Status: RunCancelled}, completeTo(StateWorking)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RunCheckpoint(t.Context(), claim.Run.ID); err == nil {
+		t.Fatal("a cancelled run kept its step checkpoint")
+	}
+}

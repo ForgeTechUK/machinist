@@ -442,9 +442,12 @@ func TestRunOpensAPullRequestInOneGo(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.output, "reviews")); !os.IsNotExist(err) {
 		t.Fatalf("default pipeline ran a separate review agent (reviews file err = %v)", err)
 	}
-	// Each agent step records the agent, harness and model that ran it.
-	if agents := run.Stages[1].Agents; len(agents) != 1 || agents[0] != (protocol.Agent{Name: "implement", Harness: "claude"}) {
-		t.Fatalf("implement step agents = %+v", agents)
+	// Each agent step records the agent, harness and model that ran it, and
+	// what that agent's own invocation spent.
+	if agents := run.Stages[1].Agents; len(agents) != 1 || agents[0].Name != "implement" || agents[0].Harness != "claude" || agents[0].Model != "" ||
+		agents[0].Tokens == nil || *agents[0].Tokens != 120 || agents[0].Cost == nil || *agents[0].Cost != 0.25 {
+		body, _ := json.Marshal(agents)
+		t.Fatalf("implement step agents = %s", body)
 	}
 	if agents := run.Stages[0].Agents; len(agents) != 0 {
 		t.Fatalf("checkout step agents = %+v", agents)
