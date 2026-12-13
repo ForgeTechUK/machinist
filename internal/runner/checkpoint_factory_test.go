@@ -60,6 +60,23 @@ func TestCheckpointLeavesOutMachinistsOwnAndHiddenFiles(t *testing.T) {
 	}
 }
 
+// t_46b000bd (#3931) couldn't pause at its queue gate: Python had written
+// scripts/__pycache__/forge_publish.cpython-312.pyc beside the factory's
+// scripts, a name and a body no checkpoint can keep.
+func TestCheckpointLeavesOutPythonsBytecodeCache(t *testing.T) {
+	control := t.TempDir()
+	writeControl(t, control, "scripts/__pycache__/forge_publish.cpython-312.pyc", "\x00\xff")
+	writeControl(t, control, "scripts/stale.pyc", "\x00\xff")
+	writeControl(t, control, "scripts/gates.py", "print(1)\n")
+	files, err := readCheckpointControlFiles(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files["scripts/gates.py"] != "print(1)\n" {
+		t.Fatalf("the checkpoint kept %v, want only scripts/gates.py", files)
+	}
+}
+
 func TestCheckpointKeepsTheEndOfALongLog(t *testing.T) {
 	control := t.TempDir()
 	writeControl(t, control, "lint.log", strings.Repeat("a", protocol.CheckpointLogTail)+"the end\n")
