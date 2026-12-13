@@ -105,7 +105,7 @@ var CheckpointSkipFiles = []string{
 
 // CheckpointLogTail is how much of a log (*.log) a checkpoint keeps: its last
 // part, marked, so a long log doesn't crowd out the state. Any other file is
-// kept whole, and a checkpoint that would pass MaxPatchBytes fails loudly.
+// kept whole, and a checkpoint that would pass MaxPatchBytes, packed, fails loudly.
 const CheckpointLogTail = MaxControlFileBytes
 
 // CheckpointLogCut starts a log the checkpoint kept only the end of.
@@ -127,7 +127,8 @@ func ValidControlFilePath(name string) bool {
 }
 
 // Checkpoint is the workspace state saved when a step after checkout fails or
-// pauses at a gate, bounded to MaxPatchBytes in total payload size.
+// pauses at a gate, bounded to MaxPatchBytes in total payload size, with its
+// control files gzipped (checkpoint_json.go).
 type Checkpoint struct {
 	FailedStep   string            `json:"failed_step"`
 	HeadSHA      string            `json:"head_sha,omitempty"`
@@ -138,16 +139,27 @@ type Checkpoint struct {
 	ControlFiles map[string]string `json:"control_files,omitempty"`
 }
 
-// SizeBytes returns the total payload size of the checkpoint in bytes.
+// SizeBytes returns the payload size of the checkpoint as it travels: its
+// control files count packed (checkpoint_json.go). Control files that
+// unpack to more than MaxCheckpointControlBytes, or can't be packed, count
+// as too large.
 func (c *Checkpoint) SizeBytes() int {
 	if c == nil {
 		return 0
 	}
 	total := len(c.FailedStep) + len(c.HeadSHA) + len(c.BaseRef) + len(c.BaseSHA) + len(c.Patch) + len(c.Worktree)
+	unpacked := 0
 	for name, body := range c.ControlFiles {
-		total += len(name) + len(body)
+		unpacked += len(name) + len(body)
 	}
-	return total
+	if unpacked > MaxCheckpointControlBytes {
+		return total + unpacked
+	}
+	packed, err := packControlFiles(c.ControlFiles)
+	if err != nil {
+		return total + unpacked
+	}
+	return total + len(packed)
 }
 
 // ShipFile is where machinist merge leaves the Ship for the control plane, in
