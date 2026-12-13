@@ -221,7 +221,15 @@ func readCheckpointControlFiles(control string, extraFiles ...string) (map[strin
 			}
 			return nil
 		}
+		// Python's bytecode cache, written beside a step's scripts, is
+		// rebuilt on demand: a checkpoint never keeps it.
 		if entry.IsDir() {
+			if entry.Name() == "__pycache__" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(entry.Name(), ".pyc") {
 			return nil
 		}
 		if !entry.Type().IsRegular() {
