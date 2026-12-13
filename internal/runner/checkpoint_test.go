@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -202,7 +203,7 @@ func TestCheckpointRespectsMaxPatchBytesCap(t *testing.T) {
 	bare := initBareRemote(t)
 	req := stepsRequest(
 		Step{Name: "checkout", Run: checkoutScript(bare)},
-		Step{Name: "implement", Run: `head -c 4194400 /dev/zero | tr '\0' a > huge.txt`},
+		Step{Name: "implement", Run: fmt.Sprintf(`head -c %d /dev/zero | tr '\0' a > huge.txt`, protocol.MaxCheckpointBytes+1024)},
 		Step{Name: "review", Run: `printf 'Failed with huge diff.\n' > "$MACHINIST_DIR/result.md"; exit 1`},
 	)
 	res, _ := run(t, req)

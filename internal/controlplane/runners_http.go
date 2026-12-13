@@ -242,7 +242,7 @@ func (s *Server) stepCheckpoint(w http.ResponseWriter, r *http.Request, tokenNam
 		return
 	}
 	var cp protocol.Checkpoint
-	if !decodeJSON(w, r, maxRequestBytes+3*protocol.MaxPatchBytes, &cp) {
+	if !decodeJSON(w, r, maxRequestBytes+2*protocol.MaxPatchBytes+protocol.MaxCheckpointWireBytes, &cp) {
 		return
 	}
 	if err := s.engine.SaveStepCheckpoint(r.Context(), r.PathValue("id"), cp); err != nil {
@@ -295,7 +295,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, tokenName stri
 	}
 	var completion protocol.Completion
 	// A completion can carry a saved patch and failure checkpoint, base64 in JSON.
-	if !decodeJSON(w, r, maxRequestBytes+3*protocol.MaxPatchBytes, &completion) {
+	if !decodeJSON(w, r, maxRequestBytes+2*protocol.MaxPatchBytes+protocol.MaxCheckpointWireBytes, &completion) {
 		return
 	}
 	if err := s.engine.Complete(r.Context(), r.PathValue("id"), completion); err != nil {

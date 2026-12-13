@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/owainlewis/machinist/internal/protocol"
 )
 
 const (
-	maxResponseBytes       = 32 << 20
+	// A run request carries the factory's files and a checkpoint to resume.
+	maxResponseBytes       = protocol.MaxCheckpointWireBytes + 32<<20
 	defaultRequestTimeout  = 15 * time.Second
 	completeRequestTimeout = 90 * time.Second
 )
