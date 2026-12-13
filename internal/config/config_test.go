@@ -611,6 +611,8 @@ func TestLoadConfigReadsReports(t *testing.T) {
       repository: acme/app
       every: 20m
       after_merge: true
+      after_jobs: true
+      env: [MACHINIST_URL, MACHINIST_READ_TOKEN]
       dir: reports/build-map
     - name: plain
       command: [./plain.sh]
@@ -624,7 +626,7 @@ func TestLoadConfigReadsReports(t *testing.T) {
 	if len(reports) != 2 {
 		t.Fatalf("reports = %+v", reports)
 	}
-	if got := reports[0]; got.Title != "Build map" || got.Interval() != 20*time.Minute || got.Deadline() != defaultReportTimeout || got.Dir != filepath.Join(directory, "reports/build-map") || got.Repository != "acme/app" || !got.AfterMerge {
+	if got := reports[0]; got.Title != "Build map" || got.Interval() != 20*time.Minute || got.Deadline() != defaultReportTimeout || got.Dir != filepath.Join(directory, "reports/build-map") || got.Repository != "acme/app" || !got.AfterMerge || !got.AfterJobs || strings.Join(got.Env, ",") != "MACHINIST_URL,MACHINIST_READ_TOKEN" {
 		t.Fatalf("build-map = %+v", got)
 	}
 	if got := reports[1]; got.Title != "plain" || got.Interval() != defaultReportEvery || got.Dir != "/var/lib/plain" {
@@ -640,6 +642,11 @@ func TestLoadConfigRejectsBadReports(t *testing.T) {
 		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      every: 10s\n", "at least"},
 		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      timeout: soon\n", "timeout"},
 		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n    - name: a\n      command: [y]\n      dir: e\n", "named twice"},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      env: [machinist_url]\n", "env \"machinist_url\""},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      env: [\"A=B\"]\n", "env \"A=B\""},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      env: [GITHUB_TOKEN]\n", "GITHUB_TOKEN"},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      env: [MACHINIST_REPORT_OUT]\n", "MACHINIST_REPORT_OUT"},
+		{"server:\n  reports:\n    - name: a\n      command: [x]\n      dir: d\n      env: [MACHINIST_REPORT]\n", "MACHINIST_REPORT"},
 	} {
 		path := filepath.Join(t.TempDir(), "config.yaml")
 		writeTestFile(t, path, test.body)

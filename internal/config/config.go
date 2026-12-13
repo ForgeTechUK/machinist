@@ -155,6 +155,13 @@ type Report struct {
 	// service (MACHINIST_MERGE_QUEUE_URL) lands a batch, so it shows what
 	// merged without waiting for Every.
 	AfterMerge bool `yaml:"after_merge"`
+	// AfterJobs also rebuilds the report soon after a job publishes its pull
+	// request, stops for a person or is cancelled.
+	AfterJobs bool `yaml:"after_jobs"`
+	// Env names variables of the control plane's own environment the
+	// command gets as well, such as a URL and a read-only token for an API
+	// it reads. Never GITHUB_TOKEN or MACHINIST_REPORT*, which Machinist sets.
+	Env []string `yaml:"env"`
 	// Dir holds the served page (site/), the command's own state (state/)
 	// and the last run's status. The control plane must be able to write it.
 	Dir     string `yaml:"dir"`
@@ -174,7 +181,10 @@ const (
 	minReportEvery       = time.Minute
 )
 
-var reportName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+var (
+	reportName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	reportEnvKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+)
 
 func applyReportDefaults(reports []Report, base string) ([]Report, error) {
 	seen := map[string]bool{}
@@ -203,6 +213,14 @@ func applyReportDefaults(reports []Report, base string) ([]Report, error) {
 			return nil, fmt.Errorf("server.reports %q: %w", report.Name, err)
 		}
 		report.Dir = dir
+		for _, key := range report.Env {
+			switch {
+			case !reportEnvKey.MatchString(key):
+				return nil, fmt.Errorf("server.reports %q: env %q must be upper-case letters, digits and underscores", report.Name, key)
+			case key == "GITHUB_TOKEN" || strings.HasPrefix(key, "MACHINIST_REPORT"):
+				return nil, fmt.Errorf("server.reports %q: env may not name %s, which Machinist sets", report.Name, key)
+			}
+		}
 		report.every = defaultReportEvery
 		if report.Every != "" {
 			if report.every, err = time.ParseDuration(report.Every); err != nil {

@@ -53,6 +53,8 @@ server:
   #     repository: owner/repo
   #     every: 20m
   #     after_merge: true
+  #     after_jobs: true
+  #     env: [MACHINIST_URL, MACHINIST_READ_TOKEN]
   #     dir: /var/lib/machinist/reports/build-map
   default_pipeline: default
   # run_timeout: 4h
@@ -204,10 +206,13 @@ with when it was last built and a **Rebuild now** button (operators and admins).
 | `every` | How often to rebuild it, at least `1m` (default `30m`) |
 | `timeout` | How long one build may take (default `10m`) |
 | `after_merge` | Also rebuild it two minutes after the merge queue service (`MACHINIST_MERGE_QUEUE_URL`) lands a batch, so it shows what merged without waiting for `every`. The control plane reads the service's `/status.json` once a minute for this |
+| `after_jobs` | Also rebuild it 15 seconds after a job publishes its pull request (`pr_ready`), stops for a person (`waiting`, but not a wait for model credit) or is cancelled, so it shows the job's new state within a minute or two. The control plane looks at the latest changed jobs every 15 seconds; its first look after a start only notes where they are |
+| `env` | Names of the control plane's own environment variables the command also gets, such as `MACHINIST_URL` and a read-only API token for the jobs API. Upper-case letters, digits and underscores; never `GITHUB_TOKEN` or a `MACHINIST_REPORT*` name, which Machinist sets. A name that isn't set is left out. The command gets whatever you name, secrets included, so name only what it needs |
 | `dir` | Where the report lives: `site/` (served), `state/` (the command's own) and `status.json`. The control plane's user must be able to write it |
 
 The command runs on the control plane leader, one build of a report at a time. It sees only
-`PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ` and `TMPDIR` from the control plane's environment, plus:
+`PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ` and `TMPDIR` from the control plane's environment, and
+the variables its `env` names, plus:
 
 - `MACHINIST_REPORT`: the report's name.
 - `MACHINIST_REPORT_OUT`: an empty directory for the site. It must write `index.html` there.

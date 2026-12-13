@@ -15,6 +15,7 @@ import (
 
 	"github.com/owainlewis/machinist/internal/config"
 	"github.com/owainlewis/machinist/internal/githubapp"
+	"github.com/owainlewis/machinist/internal/tickets"
 )
 
 type fakeReportApp struct {
@@ -77,6 +78,31 @@ pwd > "$MACHINIST_REPORT_STATE/pwd"
 	status := s.reportStatus(report)
 	if !status.Ready || !status.OK || status.UpdatedAt == "" || status.NextAt == "" || status.Error != "" {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestAReportGetsTheVariablesItsEnvNamesFromTheControlPlane(t *testing.T) {
+	t.Setenv("MACHINIST_URL", "http://machinist.test")
+	t.Setenv("MACHINIST_READ_TOKEN", "read-token")
+	t.Setenv("MACHINIST_DATABASE_URL", "postgres://secret")
+	s, report := reportServer(t, `
+env > "$MACHINIST_REPORT_STATE/env"
+echo x > "$MACHINIST_REPORT_OUT/index.html"
+`, "")
+	report.Env = []string{"MACHINIST_URL", "MACHINIST_READ_TOKEN", "MACHINIST_UNSET"}
+	s.buildReport(context.Background(), report)
+
+	env, err := os.ReadFile(filepath.Join(report.Dir, "state", "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"MACHINIST_URL=http://machinist.test\n", "MACHINIST_READ_TOKEN=read-token\n", "MACHINIST_REPORT=build-map\n"} {
+		if !strings.Contains(string(env), want) {
+			t.Errorf("env lacks %q:\n%s", want, env)
+		}
+	}
+	if strings.Contains(string(env), "postgres://secret") || strings.Contains(string(env), "MACHINIST_UNSET") {
+		t.Fatalf("the report saw what it didn't name, or an unset name:\n%s", env)
 	}
 }
 
@@ -204,6 +230,83 @@ func TestAnAfterMergeReportRebuildsShortlyAfterABatchMerges(t *testing.T) {
 	s.now = func() time.Time { return now.Add(61 * time.Second) }
 	if status := s.reportStatus(report); status.QueuedFor == "" || status.Running || !status.AfterMerge {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestAnAfterJobsReportRebuildsSoonAfterAJobPublishesStopsForAPersonOrIsCancelled(t *testing.T) {
+	s, report := reportServer(t, "", "")
+	report.AfterJobs = true
+	plain := report
+	plain.Name, plain.AfterJobs = "plain", false
+	s.config.Server.Reports = []config.Report{report, plain}
+	now := time.Now()
+	at := func(minutes int) time.Time { return now.Add(time.Duration(minutes) * time.Minute) }
+	job := func(id, state string, updated time.Time) tickets.Ticket {
+		return tickets.Ticket{ID: id, State: state, UpdatedAt: updated}
+	}
+	credit := job("t_credit", tickets.StateWaiting, at(2))
+	credit.Gate = &tickets.Gate{Step: tickets.CreditGatePrefix + "build"}
+	person := job("t_person", tickets.StateWaiting, at(3))
+	person.Gate = &tickets.Gate{Step: "queue"}
+
+	asked := func(t *testing.T, jobs []tickets.Ticket, when time.Time) bool {
+		t.Helper()
+		delete(s.reports.wanted, report.Name)
+		s.noteJobs(jobs, when)
+		at, ok := s.reports.askedFor(report.Name)
+		if ok && !at.Equal(when.Add(reportJobSettle)) {
+			t.Fatalf("asked for %s, want %s", at, when.Add(reportJobSettle))
+		}
+		if _, plainAsked := s.reports.askedFor("plain"); plainAsked {
+			t.Fatal("a report without after_jobs was asked for")
+		}
+		return ok
+	}
+
+	// The first look only notes where the jobs are.
+	if asked(t, []tickets.Ticket{job("t_old", tickets.StatePRReady, at(0))}, at(0)) {
+		t.Fatal("the first look asked for a build")
+	}
+	if !asked(t, []tickets.Ticket{job("t_pub", tickets.StatePRReady, at(1)), job("t_old", tickets.StatePRReady, at(0))}, at(1)) {
+		t.Fatal("a job that published asked for no build")
+	}
+	if asked(t, []tickets.Ticket{credit, job("t_pub", tickets.StatePRReady, at(1))}, at(2)) {
+		t.Fatal("a wait for model credit asked for a build")
+	}
+	if !asked(t, []tickets.Ticket{person, job("t_pub", tickets.StatePRReady, at(1))}, at(3)) {
+		t.Fatal("a job stopping for a person asked for no build")
+	}
+	if !asked(t, []tickets.Ticket{job("t_pub", tickets.StateCancelled, at(4)), person}, at(4)) {
+		t.Fatal("a cancelled job asked for no build")
+	}
+	// Nothing new: a job seen already, and one older than the watermark
+	// that only now comes into the list, ask for nothing.
+	bumped := job("t_pub", tickets.StateCancelled, at(5))
+	if asked(t, []tickets.Ticket{bumped, person, job("t_older", tickets.StateCancelled, at(-5))}, at(5)) {
+		t.Fatal("asked for a build with no job moving")
+	}
+}
+
+func TestTheJobWatcherReadsTheStoreForJobsThatMoved(t *testing.T) {
+	s, report := reportServer(t, "", "")
+	report.AfterJobs = true
+	s.config.Server.Reports = []config.Report{report}
+	s.store = openTestStore(t)
+	created, _, err := s.store.CreateTicket(t.Context(), tickets.NewTicket{Source: "api", SourceKey: "api:report-jobs", Repo: "acme/app", Title: "x", Body: "x", Agent: "default", CreatedBy: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	s.watchJobs(t.Context(), now)
+	if _, ok := s.reports.askedFor(report.Name); ok {
+		t.Fatal("the first look asked for a build")
+	}
+	if _, err := s.store.Cancel(t.Context(), created.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.watchJobs(t.Context(), now.Add(reportTick))
+	if at, ok := s.reports.askedFor(report.Name); !ok || !at.Equal(now.Add(reportTick+reportJobSettle)) {
+		t.Fatalf("after a cancel: asked %v for %s", ok, at)
 	}
 }
 
