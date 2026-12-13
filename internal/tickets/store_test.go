@@ -1801,3 +1801,47 @@ func TestTheDoctorRetriesAFailureOnceAndAtMostTwice(t *testing.T) {
 		t.Fatalf("a third retry: err = %v", err)
 	}
 }
+
+// A retry of a failure that is not the job's own (out of quota or credit, or
+// a rewind) is recorded, so it is never retried twice, but leaves the
+// doctor's retries for the job's own failures.
+func TestQuotaCreditAndRewindRetriesDoNotSpendTheDoctorsRetries(t *testing.T) {
+	store := openStore(t)
+	ticket := createTicket(t, store, "api:doctor-free")
+	fail := func() {
+		t.Helper()
+		if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, signature := range []string{"quota:claude", "credit:implement", "Rewind:red"} {
+		fail()
+		again, err := store.DoctorRetry(t.Context(), ticket.ID, signature, "", "The doctor retried the job.")
+		if err != nil || again.State != StateWorking || again.DoctorRetries != 0 {
+			t.Fatalf("retry of %s: %+v, %v", signature, again, err)
+		}
+	}
+	fail()
+	if _, err := store.DoctorRetry(t.Context(), ticket.ID, "quota:claude", "", "again"); !errors.Is(err, ErrDoctorRetrySpent) {
+		t.Fatalf("the same quota failure twice: err = %v", err)
+	}
+	for i, signature := range []string{"ci:flake", "red:bookkeeping"} {
+		again, err := store.DoctorRetry(t.Context(), ticket.ID, signature, "", "again")
+		if err != nil || again.DoctorRetries != i+1 {
+			t.Fatalf("retry of %s after the free ones: %+v, %v", signature, again, err)
+		}
+		fail()
+	}
+	if _, err := store.DoctorRetry(t.Context(), ticket.ID, "green:timeout", "", "again"); !errors.Is(err, ErrDoctorRetrySpent) {
+		t.Fatalf("a third counted retry: err = %v", err)
+	}
+	// Spent retries still leave a new failure that is not the job's own.
+	again, err := store.DoctorRetry(t.Context(), ticket.ID, "credit:review", "", "again")
+	if err != nil || again.DoctorRetries != MaxDoctorRetries {
+		t.Fatalf("a credit retry after the doctor's retries: %+v, %v", again, err)
+	}
+	got, _ := store.Ticket(t.Context(), ticket.ID)
+	if want := []string{"quota:claude", "credit:implement", "Rewind:red", "ci:flake", "red:bookkeeping", "credit:review"}; strings.Join(got.DoctorSignatures, ",") != strings.Join(want, ",") {
+		t.Fatalf("signatures = %v, want %v", got.DoctorSignatures, want)
+	}
+}

@@ -125,6 +125,13 @@ func (e *Engine) CheckPRs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A job paused at a gate with no pull request on record is looked up by
+	// its branch too, so one its run opened but did not record is found.
+	unrecorded, err := e.Store.WaitingTicketsWithoutPR(ctx)
+	if err != nil {
+		return err
+	}
+	open = append(open, unrecorded...)
 	var failures []error
 	for _, listed := range open {
 		if err := e.checkPR(ctx, listed); err != nil {
@@ -143,6 +150,12 @@ func (e *Engine) checkPR(ctx context.Context, listed tickets.Ticket) error {
 		return fmt.Errorf("job %s (%s): %w", listed.ID, listed.Repo, err)
 	}
 	if pr == nil {
+		return nil
+	}
+	// A job with no pull request on record adopts only one this generation
+	// could have opened: a merged or closed one an earlier run already had
+	// is history, as in findPR.
+	if listed.PRNumber == 0 && (pr.Closed || pr.Merged) && pr.Number <= listed.PreviousPRNumber {
 		return nil
 	}
 	state := tickets.PROpen

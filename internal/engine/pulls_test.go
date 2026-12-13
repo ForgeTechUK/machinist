@@ -18,8 +18,10 @@ import (
 )
 
 // githubPRs answers FindPR from a map of PR states, and counts the calls.
+// With none set, the branch has no pull request.
 type githubPRs struct {
 	pr    PR
+	none  bool
 	calls int
 	err   error
 }
@@ -28,6 +30,9 @@ func (g *githubPRs) find(_ context.Context, _, _ string) (*PR, error) {
 	g.calls++
 	if g.err != nil {
 		return nil, g.err
+	}
+	if g.none {
+		return nil, nil
 	}
 	pr := g.pr
 	return &pr, nil
@@ -780,8 +785,20 @@ func TestRerunAfterEndedPRHandlesNewPRAndMultipleReruns(t *testing.T) {
 }
 
 // pausedAtBatch is a job paused at a gate that resumes on its pull request's
-// queue:failed label, with pull request #42 open.
+// queue:failed label, with pull request #42, which a step before the gate
+// opened, recorded by the run that paused.
 func pausedAtBatch(t *testing.T) (*Engine, *githubPRs, tickets.Ticket) {
+	t.Helper()
+	e, github, ticket := parkAtBatch(t, &githubPRs{pr: PR{Number: 42, Labels: []string{"queue:done"}}})
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWaiting || got.PRNumber != 42 {
+		t.Fatalf("paused: %+v", got)
+	}
+	return e, github, ticket
+}
+
+// parkAtBatch runs a job that publishes its pull request and then parks at
+// the batch gate, with FindPR answered by github.
+func parkAtBatch(t *testing.T, github *githubPRs) (*Engine, *githubPRs, tickets.Ticket) {
 	t.Helper()
 	e := newEngine(t)
 	e.Factory = &factory.Factory{Presets: map[string]factory.Preset{"default": {Name: "default", Steps: []runner.Step{
@@ -790,26 +807,68 @@ func pausedAtBatch(t *testing.T) (*Engine, *githubPRs, tickets.Ticket) {
 		{Name: "batch", Gate: &runner.Gate{Message: "Waiting for the batch", ResumeOn: map[string]string{"queue:failed": "fix"}}},
 		{Name: "fix", Run: "fix.sh"},
 	}}}}
-	github := &githubPRs{pr: PR{Number: 42, Labels: []string{"queue:done"}}}
 	e.FindPR = github.find
 	ticket := newTicket(t, e, "api")
 	request := assignRun(t, e)
 	if err := e.Complete(t.Context(), request.RunID, protocol.Completion{
 		State:      tickets.RunWaiting,
 		Checkpoint: &protocol.Checkpoint{FailedStep: "batch", HeadSHA: "abc123", BaseRef: "origin/main"},
-		Stages:     []protocol.StageResult{{Name: "checkout", Kind: "step", State: tickets.RunSucceeded}},
+		Stages: []protocol.StageResult{
+			{Name: "checkout", Kind: "step", State: tickets.RunSucceeded},
+			{Name: "ci", Kind: "step", State: tickets.RunSucceeded},
+			{Name: "batch", Kind: "gate", State: protocol.StageWaiting},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.Store.Apply(t.Context(), ticket.ID, tickets.StateWaiting, tickets.Transition{
-		State: tickets.StateWaiting, Gate: &tickets.Gate{Step: "batch", Message: "Waiting for the batch"}, PRNumber: 42,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWaiting || got.PRNumber != 42 {
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWaiting || got.Gate == nil || got.Gate.Step != "batch" {
 		t.Fatalf("paused: %+v", got)
 	}
 	return e, github, ticket
+}
+
+// A run that publishes its pull request and then parks at a gate records the
+// pull request, so the job links it and a label on it resumes the job.
+func TestAJobThatPublishesThenParksAtAGateRecordsItsPR(t *testing.T) {
+	opened := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	e, github, ticket := parkAtBatch(t, &githubPRs{pr: PR{Number: 42, OpenedAt: opened, Labels: []string{"queue:done"}}})
+	got := ticketOf(t, e, ticket.ID)
+	if got.PRNumber != 42 {
+		t.Fatalf("parked with its pull request: %+v", got)
+	}
+	github.pr = PR{Number: 42, OpenedAt: opened, Labels: []string{"queue:failed"}}
+	checkPRs(t, e)
+	got = ticketOf(t, e, ticket.ID)
+	if got.State != tickets.StateWorking || got.PRNumber != 42 {
+		t.Fatalf("resumed by queue:failed: %+v", got)
+	}
+	if request := assignRun(t, e); request.ResumeFromStep != "fix" {
+		t.Fatalf("run: %+v", request)
+	}
+}
+
+// A job parked at a gate with no pull request on record, as one parked before
+// Machinist recorded pull requests at a gate, has it found by its branch.
+func TestAParkedJobWithNoRecordedPRFindsItByItsBranch(t *testing.T) {
+	e, github, ticket := parkAtBatch(t, &githubPRs{none: true})
+	if got := ticketOf(t, e, ticket.ID); got.PRNumber != 0 {
+		t.Fatalf("parked with no pull request: %+v", got)
+	}
+	checkPRs(t, e)
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWaiting || got.PRNumber != 0 {
+		t.Fatalf("still no pull request: %+v", got)
+	}
+	github.none = false
+	github.pr = PR{Number: 42, Labels: []string{"queue:done"}}
+	checkPRs(t, e)
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWaiting || got.PRNumber != 42 || got.PRState != tickets.PROpen {
+		t.Fatalf("pull request found: %+v", got)
+	}
+	github.pr = PR{Number: 42, Labels: []string{"queue:failed"}}
+	checkPRs(t, e)
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWorking || got.PRNumber != 42 {
+		t.Fatalf("resumed by queue:failed: %+v", got)
+	}
 }
 
 func TestAGateResumesFromTheStepItsPRLabelNames(t *testing.T) {

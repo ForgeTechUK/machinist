@@ -1971,23 +1971,52 @@ func (s *Store) SetDoctor(ctx context.Context, ticketID string, doctor json.RawM
 	return nil
 }
 
+// freeDoctorRetrySignatures start the signatures of failures that are not the
+// job's own: a model out of quota or credit, or a rewind to an earlier step.
+// A retry of one does not count toward MaxDoctorRetries.
+var freeDoctorRetrySignatures = []string{"quota:", "credit:", "rewind:"}
+
+// FreeDoctorRetry says whether a retry of the failure with this signature
+// leaves the doctor's MaxDoctorRetries untouched. It is still retried once.
+func FreeDoctorRetry(signature string) bool {
+	signature = strings.ToLower(strings.TrimSpace(signature))
+	for _, prefix := range freeDoctorRetrySignatures {
+		if strings.HasPrefix(signature, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // DoctorRetry runs a failed job again because its doctor asked to, from
 // fromStep (with the failed run's checkpoint) or from the start. It refuses
 // with ErrDoctorRetrySpent after MaxDoctorRetries, or for a failure whose
-// signature it already retried, so a doctor can never loop a job. It is not
-// a person's touch.
+// signature it already retried, so a doctor can never loop a job. A failure
+// that is not the job's own (see FreeDoctorRetry) is retried once without
+// counting toward MaxDoctorRetries. It is not a person's touch.
 func (s *Store) DoctorRetry(ctx context.Context, ticketID, signature, fromStep, note string) (Ticket, error) {
 	signature = strings.ReplaceAll(strings.TrimSpace(signature), ",", ";")
 	ticket, err := s.Ticket(ctx, ticketID)
 	if err != nil {
 		return Ticket{}, err
 	}
-	if ticket.DoctorRetries >= MaxDoctorRetries || signature == "" || slices.Contains(ticket.DoctorSignatures, signature) {
+	counted := 1
+	if FreeDoctorRetry(signature) {
+		counted = 0
+	}
+	if (counted > 0 && ticket.DoctorRetries >= MaxDoctorRetries) || signature == "" || slices.Contains(ticket.DoctorSignatures, signature) {
 		return Ticket{}, ErrDoctorRetrySpent
 	}
+	before := strings.Join(ticket.DoctorSignatures, ",")
 	signatures := strings.Join(append(slices.Clone(ticket.DoctorSignatures), signature), ",")
-	if _, err := s.q().ExecContext(ctx, `UPDATE tickets SET doctor_retries=doctor_retries+1,doctor_signatures=? WHERE id=? AND doctor_retries=?`, signatures, ticketID, ticket.DoctorRetries); err != nil {
+	result, err := s.q().ExecContext(ctx, `UPDATE tickets SET doctor_retries=doctor_retries+?,doctor_signatures=? WHERE id=? AND doctor_retries=? AND COALESCE(doctor_signatures,'')=?`,
+		counted, signatures, ticketID, ticket.DoctorRetries, before)
+	if err != nil {
 		return Ticket{}, err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		// Another retry of this job was recorded meanwhile.
+		return Ticket{}, ErrDoctorRetrySpent
 	}
 	fromStep = strings.TrimSpace(fromStep)
 	if fromStep != "" {

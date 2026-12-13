@@ -662,13 +662,12 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 			reason, report = err.Error(), nil
 		}
 	}
-	var pr *PR
-	var err error
-	if completion.State != tickets.RunWaiting {
-		pr, err = e.findPR(ctx, runID)
-		if err != nil {
-			return err
-		}
+	// A run that parks at a gate looks too: a step before the gate may have
+	// opened the pull request, and the job must know it while it waits, so a
+	// label on it can resume the job.
+	pr, err := e.findPR(ctx, runID)
+	if err != nil {
+		return err
 	}
 	runStatus := completion.State
 	checkpoint := completion.Checkpoint
@@ -722,7 +721,7 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 		}
 	}
 	var reviews *tickets.Reviews
-	if pr != nil && pr.Merged {
+	if pr != nil && pr.Merged && completion.State != tickets.RunWaiting {
 		mergedAt := pr.ChangedAt
 		if mergedAt.IsZero() {
 			mergedAt = e.now()
