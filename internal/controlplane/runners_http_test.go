@@ -100,6 +100,19 @@ func TestHeartbeatEventsCompleteLifecycle(t *testing.T) {
 		t.Fatalf("events = %d: %s", response.StatusCode, body)
 	}
 
+	// The state after a step: kept while the run runs; a bad one is refused.
+	response, body = f.call(t, http.MethodPost, path+"/checkpoint", f.token, protocol.Checkpoint{FailedStep: "review", ControlFiles: map[string]string{"a.md": "x"}})
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("checkpoint = %d: %s", response.StatusCode, body)
+	}
+	if cp, err := f.store.RunCheckpoint(t.Context(), run.RunID); err != nil || cp.FailedStep != "review" {
+		t.Fatalf("stored checkpoint = %+v, err = %v", cp, err)
+	}
+	response, body = f.call(t, http.MethodPost, path+"/checkpoint", f.token, protocol.Checkpoint{FailedStep: "review", ControlFiles: map[string]string{"../x": "x"}})
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("checkpoint outside the control directory = %d: %s", response.StatusCode, body)
+	}
+
 	completion := protocol.Completion{State: tickets.RunSucceeded, Report: &protocol.Report{Outcome: "no_change", Summary: "Done"}}
 	response, body = f.call(t, http.MethodPost, path+"/complete", f.token, completion)
 	if response.StatusCode != http.StatusNoContent {
@@ -107,6 +120,9 @@ func TestHeartbeatEventsCompleteLifecycle(t *testing.T) {
 	}
 	assertTicketState(t, f, run, tickets.StateDone)
 
+	if response, body = f.call(t, http.MethodPost, path+"/checkpoint", f.token, protocol.Checkpoint{FailedStep: "review"}); response.StatusCode != http.StatusConflict {
+		t.Fatalf("checkpoint after end = %d: %s", response.StatusCode, body)
+	}
 	for _, suffix := range []string{"/heartbeat", "/complete"} {
 		response, body = f.call(t, http.MethodPost, path+suffix, f.token, completion)
 		if response.StatusCode != http.StatusConflict {

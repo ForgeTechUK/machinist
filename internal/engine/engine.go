@@ -617,6 +617,23 @@ func (e *Engine) Heartbeat(ctx context.Context, runID string) (bool, error) {
 	return e.Store.RenewLease(ctx, runID, e.now().Add(LeaseDuration))
 }
 
+// SaveStepCheckpoint keeps the state a running run saved after a step that
+// succeeded, so an interruption resumes the job from the next step.
+func (e *Engine) SaveStepCheckpoint(ctx context.Context, runID string, cp protocol.Checkpoint) error {
+	if cp.FailedStep == "" {
+		return fmt.Errorf("%w: the checkpoint names no step to resume from", ErrInvalidCompletion)
+	}
+	if cp.SizeBytes() > protocol.MaxPatchBytes {
+		return fmt.Errorf("%w: the checkpoint is larger than %d bytes", ErrInvalidCompletion, protocol.MaxPatchBytes)
+	}
+	for name := range cp.ControlFiles {
+		if !protocol.ValidControlFilePath(name) {
+			return fmt.Errorf("%w: the checkpoint names a control file %q outside the control directory", ErrInvalidCompletion, name)
+		}
+	}
+	return e.Store.SaveStepCheckpoint(ctx, runID, &cp)
+}
+
 // Complete records the end of a run and applies its row of the state table.
 func (e *Engine) Complete(ctx context.Context, runID string, completion protocol.Completion) error {
 	switch completion.State {

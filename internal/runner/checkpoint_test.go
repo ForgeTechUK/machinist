@@ -2,11 +2,13 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/owainlewis/machinist/internal/protocol"
 )
@@ -473,4 +475,86 @@ grep -q "post-rebase" feature.txt
 			t.Fatalf("res2 = %+v", res2)
 		}
 	})
+}
+
+// #99: after each step that succeeds the run keeps its state, naming the next
+// step. A run killed mid-step resumes from there in a fresh workspace, with
+// the finished steps' commits, worktree and control files, and publishes.
+func TestARunKilledMidStepResumesFromItsLastSavedStep(t *testing.T) {
+	bare := initBareRemote(t)
+	steps := func(review string) RunRequest {
+		return stepsRequest(
+			Step{Name: "checkout", Run: checkoutScript(bare)},
+			Step{Name: "implement", Run: `
+[ ! -f "$MACHINIST_DIR/implemented" ] || { echo "implement ran twice" >&2; exit 9; }
+echo "feature code" > feature.txt
+git add feature.txt
+git commit -qm "Add feature"
+echo "left uncommitted" > notes.txt
+printf 'done\n' > "$MACHINIST_DIR/implemented"
+mkdir -p "$MACHINIST_DIR/plans"
+printf 'the plan\n' > "$MACHINIST_DIR/plans/a.md"
+`},
+			Step{Name: "review", Run: review},
+			Step{Name: "publish", Run: `printf 'Published.\n' > "$MACHINIST_DIR/result.md"`},
+		)
+	}
+	ctx, kill := context.WithCancel(t.Context())
+	defer kill()
+	data := t.TempDir()
+	request := steps(`sleep 30`)
+	workspace := prepare(t, request)
+	saved := filepath.Join(data, "runs", request.RunID, protocol.StepCheckpointFile)
+	go func() {
+		for ctx.Err() == nil {
+			if cp, _ := ReadStepCheckpoint(filepath.Dir(saved)); cp != nil && cp.FailedStep == "review" {
+				kill()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	killed := RunSteps(ctx, request, workspace, data)
+	if killed.State == StateSucceeded {
+		t.Fatalf("the run wasn't killed: %+v", killed)
+	}
+	cp, err := ReadStepCheckpoint(filepath.Dir(saved))
+	if err != nil || cp == nil || cp.FailedStep != "review" {
+		t.Fatalf("step checkpoint = %+v, err = %v; want one that resumes at review", cp, err)
+	}
+	if cp.ControlFiles["implemented"] != "done\n" || cp.ControlFiles["plans/a.md"] != "the plan\n" {
+		t.Fatalf("control files = %v", cp.ControlFiles)
+	}
+
+	resume := steps(`
+grep -q "feature code" feature.txt
+grep -q "left uncommitted" notes.txt
+grep -q "the plan" "$MACHINIST_DIR/plans/a.md"
+`)
+	resume.ResumeFromStep, resume.Checkpoint = cp.FailedStep, cp
+	got, _ := run(t, resume)
+	if got.State != StateSucceeded || got.Report == nil || got.Report.Summary != "Published." {
+		t.Fatalf("resumed run = %+v", got)
+	}
+	if got.Stages[1].Outcome != protocol.StageOutcomeResumed {
+		t.Fatalf("implement ran again: %+v", got.Stages[1])
+	}
+}
+
+// The last step leaves no step checkpoint: there is no step to resume.
+func TestTheStepCheckpointNamesTheNextStep(t *testing.T) {
+	bare := initBareRemote(t)
+	request := stepsRequest(
+		Step{Name: "checkout", Run: checkoutScript(bare)},
+		Step{Name: "implement", Run: `printf 'x\n' > "$MACHINIST_DIR/x.md"`},
+		Step{Name: "publish", Run: `printf 'Published.\n' > "$MACHINIST_DIR/result.md"`},
+	)
+	data := t.TempDir()
+	if got := RunSteps(t.Context(), request, prepare(t, request), data); got.State != StateSucceeded {
+		t.Fatalf("run = %+v", got)
+	}
+	cp, err := ReadStepCheckpoint(filepath.Join(data, "runs", request.RunID))
+	if err != nil || cp == nil || cp.FailedStep != "publish" || cp.ControlFiles["x.md"] != "x\n" {
+		t.Fatalf("step checkpoint = %+v, err = %v; want the state after implement, resuming at publish", cp, err)
+	}
 }

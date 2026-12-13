@@ -254,6 +254,7 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 		d.keepLease(leaseContext, request.RunID, stopRun)
 	}()
 	stopEvents := d.streamRunEvents(leaseContext, request.RunID)
+	stopCheckpoints := d.streamStepCheckpoints(leaseContext, request.RunID)
 
 	if request.GitHubToken != "" {
 		request.RefreshToken = func(ctx context.Context) (string, error) {
@@ -264,6 +265,7 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 	}
 	result := d.executor.Execute(runContext, request)
 
+	stopCheckpoints()
 	stopEvents()
 	d.report(ctx, request.RunID, result)
 	stopLease()
