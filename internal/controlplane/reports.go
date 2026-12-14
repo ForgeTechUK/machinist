@@ -12,11 +12,13 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
+	"github.com/owainlewis/machinist/internal/tickets"
 )
 
 // Reports are pages the control plane keeps up to date by running a command
@@ -87,6 +89,12 @@ type reports struct {
 	// when it was last read.
 	lastMerge     int
 	lastMergeRead time.Time
+	// jobsLooked is whether the job watcher has looked once; jobsMark is the
+	// newest change it has seen to a job in reportJobStates, and jobs each
+	// listed job's state as it saw it (reportJobState), so a job counts once.
+	jobsLooked bool
+	jobsMark   time.Time
+	jobs       map[string]string
 }
 
 func newReports() *reports {
@@ -99,7 +107,21 @@ const (
 	// reportMergeSettle is how long after a merge to rebuild: GitHub's
 	// search, which reports read, takes a little while to see a merge.
 	reportMergeSettle = 2 * time.Minute
+	// reportJobSettle is how long after a job moves to rebuild: a moment for
+	// the pull request, label or comment it made to show on GitHub.
+	reportJobSettle = 15 * time.Second
+	// reportJobsListed is how many of the latest changed jobs each look reads.
+	reportJobsListed = 100
+	// reportJobsGrace reaches back before the watermark, for a change whose
+	// transaction took its time stamp before one already seen and committed
+	// after it.
+	reportJobsGrace = time.Minute
 )
+
+// reportJobStates are the states a job moving into asks an after_jobs report
+// to rebuild: it published its pull request, stopped for a person (a wait for
+// model credit aside, which clears by itself) or was cancelled.
+var reportJobStates = []string{tickets.StatePRReady, tickets.StateWaiting, tickets.StateCancelled}
 
 func (s *Server) reportConfig(name string) (config.Report, bool) {
 	for _, report := range s.state().config.Server.Reports {
@@ -123,6 +145,7 @@ func (s *Server) runReports(ctx context.Context) {
 	for {
 		now := s.clock()
 		s.watchMerges(ctx, now)
+		s.watchJobs(ctx, now)
 		for _, report := range s.state().config.Server.Reports {
 			if !s.reports.start(report, now) {
 				continue
@@ -205,12 +228,7 @@ func (r *reports) askAt(name string, at time.Time) {
 // for an after_merge report's build a little after a new batch merged. The
 // first read only notes where the queue is.
 func (s *Server) watchMerges(ctx context.Context, now time.Time) {
-	var after []string
-	for _, report := range s.state().config.Server.Reports {
-		if report.AfterMerge {
-			after = append(after, report.Name)
-		}
-	}
+	after := s.reportNames(func(report config.Report) bool { return report.AfterMerge })
 	if len(after) == 0 || mergeQueueBase() == "" || now.Sub(s.reports.lastMergeRead) < reportMergeRead {
 		return
 	}
@@ -229,6 +247,81 @@ func (s *Server) watchMerges(ctx context.Context, now time.Time) {
 		s.reports.askAt(name, now.Add(reportMergeSettle))
 	}
 	s.logf("machinist: batch %d merged; rebuilding %s at %s\n", merged, strings.Join(after, ", "), now.Add(reportMergeSettle).UTC().Format(time.RFC3339))
+}
+
+// watchJobs reads the jobs that changed lately, each report tick, and asks
+// for an after_jobs report's build soon after one publishes, stops for a
+// person or is cancelled. The first look only notes where the jobs are.
+func (s *Server) watchJobs(ctx context.Context, now time.Time) {
+	if s.store == nil || len(s.afterJobsReports()) == 0 {
+		return
+	}
+	jobs, err := s.store.ListTickets(ctx, tickets.TicketFilter{States: reportJobStates, Sort: "updated", Limit: reportJobsListed})
+	if err != nil {
+		s.logf("machinist: reports: reading jobs: %v\n", err)
+		return
+	}
+	s.noteJobs(jobs, now)
+}
+
+func (s *Server) afterJobsReports() []string {
+	return s.reportNames(func(report config.Report) bool { return report.AfterJobs })
+}
+
+// reportNames names the configured reports that match.
+func (s *Server) reportNames(match func(config.Report) bool) []string {
+	var names []string
+	for _, report := range s.state().config.Server.Reports {
+		if match(report) {
+			names = append(names, report.Name)
+		}
+	}
+	return names
+}
+
+// noteJobs asks for each after_jobs report's build at now+reportJobSettle
+// when a job in jobs has moved since the last look: changed after the
+// watermark (less reportJobsGrace), into a state it wasn't seen in. The
+// watermark keeps an old job that only now comes into the list, as newer
+// ones leave these states, from counting.
+func (s *Server) noteJobs(jobs []tickets.Ticket, now time.Time) {
+	r := s.reports
+	seen := make(map[string]string, len(jobs))
+	var moved []string
+	for _, job := range jobs {
+		state := reportJobState(job)
+		if state == "" {
+			continue
+		}
+		seen[job.ID] = state
+		if r.jobsLooked && job.UpdatedAt.After(r.jobsMark.Add(-reportJobsGrace)) && r.jobs[job.ID] != state {
+			moved = append(moved, job.ID+" "+state)
+		}
+		if job.UpdatedAt.After(r.jobsMark) {
+			r.jobsMark = job.UpdatedAt
+		}
+	}
+	r.jobs, r.jobsLooked = seen, true
+	if len(moved) == 0 {
+		return
+	}
+	after := s.afterJobsReports()
+	for _, name := range after {
+		r.askAt(name, now.Add(reportJobSettle))
+	}
+	s.logf("machinist: jobs moved (%s); rebuilding %s at %s\n", strings.Join(moved, ", "), strings.Join(after, ", "), now.Add(reportJobSettle).UTC().Format(time.RFC3339))
+}
+
+// reportJobState is the state of job an after_jobs report cares about,
+// with the gate a waiting job stops at; "" for a wait for model credit.
+func reportJobState(job tickets.Ticket) string {
+	if job.State != tickets.StateWaiting || job.Gate == nil {
+		return job.State
+	}
+	if _, credit := job.Gate.CreditStep(); credit {
+		return ""
+	}
+	return job.State + ":" + job.Gate.Step
 }
 
 // latestMergedBatch is the number of the newest batch the merge queue
@@ -311,7 +404,7 @@ func (s *Server) runReportCommand(ctx context.Context, report config.Report) err
 			return err
 		}
 	}
-	env := reportEnv(os.Getenv)
+	env := reportEnv(os.Getenv, report.Env)
 	env = append(env, "MACHINIST_REPORT="+report.Name, "MACHINIST_REPORT_OUT="+next, "MACHINIST_REPORT_STATE="+state)
 	if report.Repository != "" {
 		token, err := s.reportToken(ctx, report.Repository)
@@ -352,9 +445,11 @@ func (s *Server) reportToken(ctx context.Context, repository string) (string, er
 	return token, nil
 }
 
-func reportEnv(getenv func(string) string) []string {
+// reportEnv is the command's environment from the control plane's own:
+// reportEnvKeep and the report's env, those that are set.
+func reportEnv(getenv func(string) string, named []string) []string {
 	env := []string{}
-	for _, key := range reportEnvKeep {
+	for _, key := range append(slices.Clone(reportEnvKeep), named...) {
 		if value := getenv(key); value != "" {
 			env = append(env, key+"="+value)
 		}

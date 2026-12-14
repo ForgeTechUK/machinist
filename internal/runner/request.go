@@ -20,6 +20,10 @@ type Gate struct {
 	// label on the job's pull request, or "merged" or "closed" when it
 	// merges or closes, names the later step the job resumes from.
 	ResumeOn map[string]string `json:"resume_on,omitempty"`
+	// NoApprove, set by approve: false, refuses a person's Approve: the gate
+	// resumes only on resume_on or the control plane's resume call, as a
+	// merge queue's gate must. Deny and cancel still end the job.
+	NoApprove bool `json:"no_approve,omitempty"`
 }
 
 // Trigger starts a downstream preset as a linked child job when this step runs.
@@ -87,6 +91,9 @@ type RunRequest struct {
 	// Checkpoint, skips earlier steps, and executes from this step onward.
 	ResumeFromStep string               `json:"resume_from_step,omitempty"`
 	Checkpoint     *protocol.Checkpoint `json:"checkpoint,omitempty"`
+	// Resume is the JSON payload of the call that resumed the job from a
+	// gate, written to protocol.ResumeFile. Empty means none.
+	Resume string `json:"resume,omitempty"`
 }
 
 // RunResult is what one run produced, on either runner type.

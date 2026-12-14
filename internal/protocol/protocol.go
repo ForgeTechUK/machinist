@@ -99,12 +99,12 @@ const StepCheckpointFile = "step-checkpoint.json"
 
 // CheckpointSkipFiles are the control files a checkpoint leaves out: what
 // Machinist itself writes for one run (a step's usage, the hand-over and
-// finish files, the on_failure hook's input and output, the backlog and the
-// saved patch). Everything else in $MACHINIST_DIR, in any folder, is the job's
+// finish files, the on_failure hook's input and output, the backlog, the
+// saved patch and a resume call's payload). Everything else in $MACHINIST_DIR, in any folder, is the job's
 // state and is checkpointed whole, so a step resumed later sees every file the
 // steps before it left, whatever the pipeline names them.
 var CheckpointSkipFiles = []string{
-	"usage.json", ShipFile, FinishFile, FailureFile, DoctorFile, BacklogFile, PatchFile,
+	"usage.json", ShipFile, FinishFile, FailureFile, DoctorFile, BacklogFile, PatchFile, ResumeFile,
 }
 
 // FactoryDirs are the control folders Machinist fills from the deployed
@@ -187,6 +187,11 @@ const ShipFile = "ship.json"
 // FinishFile, left by a step that succeeded, ends the run there as
 // succeeded: the steps after it are skipped, and its text is the summary.
 const FinishFile = "finish.md"
+
+// ResumeFile is where a run resumed from a gate by the control plane's resume
+// call finds the JSON payload the call gave. Only the runs of that resume have
+// it; a checkpoint never keeps it.
+const ResumeFile = "resume.json"
 
 // FailureFile is what the runner writes in the control directory before a
 // pipeline's on_failure hook runs: the failed step, its error and summary.

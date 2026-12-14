@@ -280,6 +280,13 @@ Gate fields and syntax rules:
 - `timeout` is optional: a positive Go duration such as `24h` or `72h`. When omitted on a manual,
   Run API, MCP, GitHub Issues, or Linear job, the job waits until someone approves, denies, or
   cancels it.
+- `resume_on` is optional: maps a label on the job's pull request to a later step. When the
+  control plane sees the label, it resumes the job from that step, with no person.
+- `approve` is optional and defaults to `true`. `approve: false` refuses a person's Approve on
+  every route (`409`): the gate resumes only on its `resume_on` labels or the
+  [resume call](run-api.md#follow-and-decide-a-job), from the system that owns it. Use it on a
+  gate that waits for a merge queue, so Approve can't send the job on to the step after the gate.
+  Deny and cancel still end the job.
 - `details` is optional: a single safe filename inside `$MACHINIST_DIR` matching
   `^[A-Za-z0-9][A-Za-z0-9_.-]*$` (no `/`, no `..`, no symlinks), read as a regular file up to
   `64 KiB`. If the file was not written, `details` is empty; if it is non-regular or over
@@ -313,6 +320,10 @@ How pause and resume work:
    the checkpoint against the exact pinned commit SHA so upstream pushes to `main` never swap the
    approved code, and continues from the next step. A job's overall timeout counts **running time
    only** — time spent waiting does not consume the timeout budget.
+   A system that owns the gate, such as a merge queue, can instead resume the job from a later
+   step it names, with a JSON payload the step reads from `$MACHINIST_DIR/resume.json`, or end it
+   `done` or `cancelled`, with `POST /machinist/jobs/{id}/resume` (see the
+   [Run API](run-api.md#follow-and-decide-a-job)).
 4. **Deny, timeout, or cancel:** Denying (with an optional reason), cancelling, or passing
    `gate.timeout` (swept automatically by the control plane) transitions the job from `waiting` to
    `cancelled` and queues no further runs.

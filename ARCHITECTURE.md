@@ -86,7 +86,13 @@ moves the ticket to `waiting` (or fails it immediately if the job came from an a
 gate has no `timeout:`). Approving (via web UI, Run API, or MCP with `run` scope) atomically
 moves the ticket back to `working` with `resume_from_step` set to the step after the gate and
 queues a run on any online runner matching `runs_on` and harnesses; that runner checks out the
-repo, restores the checkpoint against the pinned `BaseSHA`, and continues. Denying, cancelling,
+repo, restores the checkpoint against the pinned `BaseSHA`, and continues. A gate with
+`approve: false` refuses that Approve; it resumes on its `resume_on` pull request labels
+(`Engine.CheckPRs`) or on the resume call (`POST /machinist/jobs/{id}/resume`, bearer API token
+with `run` scope, audited), which names the later step and may carry a JSON payload. The payload
+is kept in `tickets.resume_payload` until the next gate resume or a rerun, and each run of that
+resume gets it as `resume.json` in its control directory (never in a checkpoint). The call can
+instead end the job `done` (its pull request counted merged, `on_merge` started) or `cancelled`. Denying, cancelling,
 or passing `gate_timeout_at` (swept in `Engine.Tick` under `leader_leases`) transitions `waiting`
 to `cancelled`.
 

@@ -797,14 +797,16 @@ func pausedAtBatch(t *testing.T) (*Engine, *githubPRs, tickets.Ticket) {
 }
 
 // parkAtBatch runs a job that publishes its pull request and then parks at
-// the batch gate, with FindPR answered by github.
+// the batch gate, with FindPR answered by github. The gate says approve:
+// false, as a merge queue's does, which stops a person's Approve but not its
+// labels.
 func parkAtBatch(t *testing.T, github *githubPRs) (*Engine, *githubPRs, tickets.Ticket) {
 	t.Helper()
 	e := newEngine(t)
 	e.Factory = &factory.Factory{Presets: map[string]factory.Preset{"default": {Name: "default", Steps: []runner.Step{
 		{Name: "checkout", Run: "checkout.sh"},
 		{Name: "ci", Run: "ci.sh"},
-		{Name: "batch", Gate: &runner.Gate{Message: "Waiting for the batch", ResumeOn: map[string]string{"queue:failed": "fix"}}},
+		{Name: "batch", Gate: &runner.Gate{Message: "Waiting for the batch", ResumeOn: map[string]string{"queue:failed": "fix"}, NoApprove: true}},
 		{Name: "fix", Run: "fix.sh"},
 	}}}}
 	e.FindPR = github.find
@@ -905,5 +907,42 @@ func TestAGateWhosePRClosesIsCancelled(t *testing.T) {
 	checkPRs(t, e)
 	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateCancelled {
 		t.Fatalf("closed while waiting: %+v", got)
+	}
+}
+
+// A resume call's payload goes to the run that resumes, and no label's
+// resume carries one.
+func TestAResumedRunCarriesTheResumeCallsPayload(t *testing.T) {
+	e, _, ticket := pausedAtBatch(t)
+	payload := `{"failed":["TestFlaky"]}`
+	if _, err := e.Store.ResumeGate(t.Context(), tickets.GateResume{TicketID: ticket.ID, GateStep: "batch", NextStep: "fix", By: "merge-queue", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	if request := assignRun(t, e); request.ResumeFromStep != "fix" || request.Resume != payload {
+		t.Fatalf("run: resume from %q with %q", request.ResumeFromStep, request.Resume)
+	}
+}
+
+// A resume call that ends a job done counts its pull request merged, so the
+// job's on_merge jobs start, as when GitHub says it merged; cancelled starts none.
+func TestEndGateDoneStartsTheJobsOnMergeJobs(t *testing.T) {
+	for _, state := range []string{tickets.StateDone, tickets.StateCancelled} {
+		t.Run(state, func(t *testing.T) {
+			e, _, ticket := pausedAtBatch(t)
+			preset := e.Factory.Presets["default"]
+			preset.OnMerge = []factory.TriggerSpec{{Preset: "default"}}
+			e.Factory.Presets["default"] = preset
+			ended, err := e.EndGate(t.Context(), tickets.GateEnd{TicketID: ticket.ID, GateStep: "batch", State: state, By: "merge-queue"})
+			if err != nil || ended.State != state {
+				t.Fatalf("EndGate = %+v, %v", ended, err)
+			}
+			pending, err := e.Store.PendingTriggersForParent(t.Context(), ticket.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]int{tickets.StateDone: 1, tickets.StateCancelled: 0}[state]; len(pending) != want {
+				t.Fatalf("pending triggers = %+v, want %d", pending, want)
+			}
+		})
 	}
 }

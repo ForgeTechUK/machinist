@@ -117,8 +117,9 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 	restoredFiles := 0
 	for _, name := range slices.Sorted(maps.Keys(checkpoint.ControlFiles)) {
 		// A checkpoint taken before the factory's files were left out still
-		// holds them; the copies this run installed are the live ones.
-		if !protocol.ValidControlFilePath(name) || protocol.IsFactoryFile(name) {
+		// holds them; the copies this run installed are the live ones. A
+		// per-run file (a resume call's payload, say) is this run's own.
+		if !protocol.ValidControlFilePath(name) || protocol.IsFactoryFile(name) || slices.Contains(protocol.CheckpointSkipFiles, name) {
 			continue
 		}
 		target := filepath.Join(workspace.Control, filepath.FromSlash(name))

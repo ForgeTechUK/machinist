@@ -36,15 +36,22 @@ func (s *Server) writeTicket(w http.ResponseWriter, _ *http.Request, status int,
 }
 
 func writeTicketError(w http.ResponseWriter, err error) {
+	writeError(w, ticketErrorStatus(err), err)
+}
+
+// ticketErrorStatus is the HTTP status for an error a job route returns.
+func ticketErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, sources.ErrInvalidRequest), errors.Is(err, tickets.ErrNoCheckpoint), errors.Is(err, tickets.ErrInvalidResumeStep):
-		writeError(w, http.StatusBadRequest, err)
+	case errors.Is(err, sources.ErrInvalidRequest), errors.Is(err, tickets.ErrNoCheckpoint), errors.Is(err, tickets.ErrInvalidResumeStep),
+		errors.Is(err, tickets.ErrInvalidGateEnd), errors.Is(err, errBadResume):
+		return http.StatusBadRequest
 	case errors.Is(err, tickets.ErrNotFound):
-		writeError(w, http.StatusNotFound, err)
-	case errors.Is(err, tickets.ErrTicketEnded), errors.Is(err, tickets.ErrStillWorking), errors.Is(err, tickets.ErrNotWaiting), errors.Is(err, errGateUnresumable):
-		writeError(w, http.StatusConflict, err)
+		return http.StatusNotFound
+	case errors.Is(err, tickets.ErrTicketEnded), errors.Is(err, tickets.ErrStillWorking), errors.Is(err, tickets.ErrNotWaiting),
+		errors.Is(err, tickets.ErrGateChanged), errors.Is(err, errGateUnresumable):
+		return http.StatusConflict
 	default:
-		writeError(w, http.StatusInternalServerError, err)
+		return http.StatusInternalServerError
 	}
 }
 
@@ -699,6 +706,9 @@ func (s *Server) nextAfterGate(existing tickets.Ticket, gateStep string) (string
 	}
 	if preset.Steps[gateIdx].Gate == nil {
 		return "", fmt.Errorf("%w: step %q in pipeline %q is no longer a gate; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)
+	}
+	if preset.Steps[gateIdx].Gate.NoApprove {
+		return "", fmt.Errorf("%w: gate %q does not take a person's approval (approve: false); it resumes on its resume_on labels or the resume call, or deny or cancel the job", errGateUnresumable, gateStep)
 	}
 	if gateIdx+1 >= len(preset.Steps) {
 		return "", fmt.Errorf("%w: gate step %q has no following step in pipeline %q; cancel this job instead", errGateUnresumable, gateStep, existing.Agent)

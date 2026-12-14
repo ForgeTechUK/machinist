@@ -578,6 +578,8 @@ type rawGate struct {
 	hasDetails    bool
 	resumeOn      map[string]string
 	hasResumeOn   bool
+	noApprove     bool
+	hasApprove    bool
 }
 
 type rawGateYAML struct {
@@ -590,6 +592,8 @@ type rawGateYAML struct {
 	hasDetails  bool
 	resumeOn    map[string]string
 	hasResumeOn bool
+	noApprove   bool
+	hasApprove  bool
 }
 
 func (g *rawGateYAML) UnmarshalYAML(value *yaml.Node) error {
@@ -660,6 +664,16 @@ func (g *rawGateYAML) UnmarshalYAML(value *yaml.Node) error {
 					g.resumeOn[k.Value] = v.Value
 				}
 				g.hasResumeOn = true
+			case "approve":
+				if g.hasApprove {
+					return fmt.Errorf("line %d: duplicate gate key %q", keyNode.Line, keyNode.Value)
+				}
+				var approve bool
+				if valNode.Kind != yaml.ScalarNode || valNode.Tag != "!!bool" || valNode.Decode(&approve) != nil {
+					return fmt.Errorf("line %d: gate approve must be true or false", valNode.Line)
+				}
+				g.noApprove = !approve
+				g.hasApprove = true
 			default:
 				return fmt.Errorf("unknown key gate.%s on line %d", keyNode.Value, keyNode.Line)
 			}
@@ -1035,6 +1049,8 @@ func parsePreset(name, body string, agents map[string]harness.Agent) (rawPreset,
 				hasDetails:    step.Gate.hasDetails,
 				resumeOn:      step.Gate.resumeOn,
 				hasResumeOn:   step.Gate.hasResumeOn,
+				noApprove:     step.Gate.noApprove,
+				hasApprove:    step.Gate.hasApprove,
 			}
 		} else if step.Trigger.set {
 			if step.Agent != "" || step.Run != "" {
@@ -1216,6 +1232,10 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 						if override.gate.hasResumeOn {
 							mergedGate.resumeOn = override.gate.resumeOn
 							mergedGate.hasResumeOn = true
+						}
+						if override.gate.hasApprove {
+							mergedGate.noApprove = override.gate.noApprove
+							mergedGate.hasApprove = true
 						}
 						existing.gate = &mergedGate
 					} else {
@@ -1408,6 +1428,7 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 						TimeoutMillis: step.gate.timeoutMillis,
 						Details:       step.gate.details,
 						ResumeOn:      resumeOn,
+						NoApprove:     step.gate.noApprove,
 					},
 				}
 				continue

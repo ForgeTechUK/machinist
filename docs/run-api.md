@@ -33,8 +33,9 @@ The reply is the job, with `201` when it was created and `200` when the key alre
 | --- | --- |
 | `GET /machinist/jobs` | Lists the newest jobs. `?repo=owner/name` and `?source=linear` (or `?source=github`) filter them |
 | `GET /machinist/jobs/{id}` | Returns one job, including any direct triggered `children` |
-| `POST /machinist/jobs/{id}/approve` | Approves a job paused at a gate (`state: "waiting"`) so it resumes from the next step. Optional JSON body `{"reason": "..."}` (trimmed, max 1024 bytes). Requires `run` scope (`403` for `read` tokens or `viewer` users); returns `409` if the job is not `waiting` or the gate can no longer be resumed |
+| `POST /machinist/jobs/{id}/approve` | Approves a job paused at a gate (`state: "waiting"`) so it resumes from the next step. Optional JSON body `{"reason": "..."}` (trimmed, max 1024 bytes). Requires `run` scope (`403` for `read` tokens or `viewer` users); returns `409` if the job is not `waiting`, the gate can no longer be resumed, or the gate says `approve: false` |
 | `POST /machinist/jobs/{id}/deny` | Denies a job paused at a gate (`state: "waiting"`), cancelling it. Optional JSON body `{"reason": "..."}` (trimmed, max 1024 bytes). Requires `run` scope (`403` for `read` tokens or `viewer` users); returns `409` if the job is not `waiting` |
+| `POST /machinist/jobs/{id}/resume` | For the system that owns a job's gate, such as a merge queue: resumes a job waiting at a gate from a named later step, or ends it. JSON body `{"step": "fix-1", "payload": {...}, "reason": "..."}` or `{"end": "done"\|"cancelled", "reason": "..."}`. The resumed run finds `payload` (any JSON, at most 64 KiB) in `$MACHINIST_DIR/resume.json`; only the runs of that resume get it. `done` records the job's pull request merged and starts its `on_merge` jobs. It resumes gates that say `approve: false`. Requires an API token with `run` scope sent as `Authorization: Bearer` (`403` for a signed-in session or a `read` token); returns `400` for a step not after the gate or an invalid body, `404` for an unknown job, and `409` if the job is not waiting at a gate (a wait for model credit is not one) or has moved to another gate. Each call, refused or not, is in the audit log with its token's name. Also at `POST /api/v1/tickets/{id}/resume` |
 | `POST /machinist/jobs/{id}/cancel` | Stops a `queued`, `running`, or `waiting` job. Its pull request stays open |
 | `POST /machinist/jobs/{id}/rerun` | Runs an ended job again, on the same branch, and returns it. Returns `409` while the job is `queued`, `running`, or `waiting` |
 
@@ -44,6 +45,12 @@ curl -sS -X POST "$MACHINIST_URL/machinist/jobs/$JOB_ID/approve" \
   -H "Authorization: Bearer $MACHINIST_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"reason": "Smoke tests look good."}'
+
+# A merge queue resumes the job at its fix step, with the failures
+curl -sS -X POST "$MACHINIST_URL/machinist/jobs/$JOB_ID/resume" \
+  -H "Authorization: Bearer $QUEUE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"step": "fix-1", "payload": {"failed": ["TestUpload"]}, "reason": "Batch 12 failed."}'
 ```
 
 A job looks like this:

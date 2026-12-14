@@ -476,3 +476,28 @@ func (e *Engine) resumeOnLabel(ctx context.Context, ticket tickets.Ticket, numbe
 	}
 	return nil
 }
+
+// EndGate ends a job waiting at a gate, done or cancelled, as the control
+// plane's resume call asks. Done counts the job's pull request merged, so its
+// on_merge jobs start, as they do when GitHub says it merged. GitHub gives
+// no merge commit here, so they get none.
+func (e *Engine) EndGate(ctx context.Context, end tickets.GateEnd) (tickets.Ticket, error) {
+	if end.State == tickets.StateDone {
+		ticket, err := e.Store.Ticket(ctx, end.TicketID)
+		if err != nil {
+			return tickets.Ticket{}, err
+		}
+		if ticket.PRNumber > 0 {
+			end.Triggers = e.resolveOnMerge(ctx, e.currentFactory(), ticket, "")
+		}
+	}
+	ended, err := e.Store.EndGate(ctx, end)
+	if err != nil {
+		return tickets.Ticket{}, err
+	}
+	e.UnpinThrough(ended.ID, ended.UpdatedAt)
+	if len(end.Triggers) > 0 {
+		e.deliverTriggersBestEffort(ctx, ended.ID)
+	}
+	return ended, nil
+}

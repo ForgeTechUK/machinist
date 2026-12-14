@@ -80,6 +80,11 @@ func PrepareWorkspace(options WorkspaceOptions) (Workspace, error) {
 	if err := writeFiles(workspace.Control, request.Files); err != nil {
 		return Workspace{}, err
 	}
+	if request.Resume != "" {
+		if err := os.WriteFile(filepath.Join(workspace.Control, protocol.ResumeFile), []byte(request.Resume), 0o600); err != nil {
+			return Workspace{}, err
+		}
+	}
 	environment, err := stepEnvironment(options, workspace.Control)
 	if err != nil {
 		return Workspace{}, err
