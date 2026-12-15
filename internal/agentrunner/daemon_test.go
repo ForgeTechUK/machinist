@@ -1202,3 +1202,39 @@ func TestDaemonHoldReasonFollowsFreeSpace(t *testing.T) {
 		t.Fatalf("hold = %q when free space is unknown", got)
 	}
 }
+
+// A step the runner's own stop terminated is interrupted, not failed: the
+// runner reports no completion, so the doctor and the retro don't count it.
+func TestAStepTerminatedByTheRunnerStopIsInterruptedNotFailed(t *testing.T) {
+	plane := newFakeControlPlane(fixtureRun)
+	started := make(chan struct{})
+	daemon, stop := startDaemonWith(t, plane, config.Runner{Slots: 1}, executorFunc(func(ctx context.Context, _ runner.RunRequest) runner.RunResult {
+		close(started)
+		<-ctx.Done()
+		return runner.RunResult{State: runner.StateFailed, Error: "cancel cleanup failed: enumerate command descendants: signal: terminated"}
+	}))
+	_ = daemon
+	<-started
+	stop()
+	select {
+	case id := <-plane.done:
+		t.Fatalf("run %s was reported complete", id)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestEndedByStop(t *testing.T) {
+	for _, tc := range []struct {
+		result runner.RunResult
+		want   bool
+	}{
+		{runner.RunResult{State: runner.StateFailed, Error: "exit status 143"}, true},
+		{runner.RunResult{State: runner.StateFailed, Error: "agent review exited with status 143"}, true},
+		{runner.RunResult{State: runner.StateFailed, Error: "exit status 1"}, false},
+		{runner.RunResult{State: runner.StateTimedOut, Error: "signal: terminated"}, false},
+	} {
+		if got := endedByStop(tc.result); got != tc.want {
+			t.Errorf("endedByStop(%+v) = %v", tc.result, got)
+		}
+	}
+}
