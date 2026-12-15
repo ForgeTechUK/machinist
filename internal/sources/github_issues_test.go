@@ -633,6 +633,14 @@ func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
 		t.Fatalf("disallowed user comment started follow-up: state = %q", got)
 	}
 
+	// An allowed user's factory command is for the job's steps, not a reply.
+	p.now = p.now.Add(time.Minute)
+	p.fake.addComment("owner/repo", 20, "alice", "/factory unlock-red web/a.test.ts\nwhy: the finding needs it", p.now)
+	p.poll(t)
+	if got := p.state(t, job.ID); got != tickets.StateFailed {
+		t.Fatalf("factory command started a follow-up: state = %q", got)
+	}
+
 	// Allowed user reply triggers a follow-up run and restores labels so States does not cancel it!
 	p.now = p.now.Add(time.Minute)
 	p.fake.addComment("owner/repo", 20, "ALICE", "Use the mock clock in pkg/foo.", p.now)
