@@ -294,8 +294,9 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, tokenName stri
 		return
 	}
 	var completion protocol.Completion
-	// A completion can carry a saved patch and failure checkpoint, base64 in JSON.
-	if !decodeJSON(w, r, maxRequestBytes+2*protocol.MaxPatchBytes+protocol.MaxCheckpointWireBytes, &completion) {
+	// A completion can carry a saved patch and failure checkpoint, base64 in
+	// JSON, and a backlog.
+	if !decodeJSON(w, r, maxRequestBytes+2*protocol.MaxPatchBytes+protocol.MaxCheckpointWireBytes+protocol.MaxBacklogBytes, &completion) {
 		return
 	}
 	if err := s.engine.Complete(r.Context(), r.PathValue("id"), completion); err != nil {

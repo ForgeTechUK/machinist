@@ -499,8 +499,8 @@ func leftDoctor(control string) json.RawMessage {
 // leftBacklog is the backlog a step left in protocol.BacklogFile, or nil. A
 // file that is not a JSON object, or is too large, leaves none.
 func leftBacklog(control string) json.RawMessage {
-	body, err := readControlFile(control, protocol.BacklogFile)
-	if err != nil || body == "" || len(body) > protocol.MaxControlFileBytes {
+	body, err := readControlFileUpTo(control, protocol.BacklogFile, protocol.MaxBacklogBytes)
+	if err != nil || body == "" || len(body) > protocol.MaxBacklogBytes {
 		return nil
 	}
 	var object map[string]json.RawMessage
@@ -581,6 +581,11 @@ func finalReport(directory string) (*protocol.Report, error) {
 
 // readControlFile reads a file a step left for Machinist. A missing file is empty.
 func readControlFile(directory, name string) (string, error) {
+	return readControlFileUpTo(directory, name, maxControlFile)
+}
+
+// readControlFileUpTo is readControlFile with its own size limit.
+func readControlFileUpTo(directory, name string, limit int64) (string, error) {
 	path := filepath.Join(directory, name)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -592,8 +597,8 @@ func readControlFile(directory, name string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%s is not a regular file", name)
 	}
-	if info.Size() > maxControlFile {
-		return "", fmt.Errorf("%s is larger than %d bytes", name, maxControlFile)
+	if info.Size() > limit {
+		return "", fmt.Errorf("%s is larger than %d bytes", name, limit)
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
