@@ -353,6 +353,11 @@ func (g *GitHubIssues) Replies(ctx context.Context, since, until time.Time) ([]R
 				if strings.Contains(comment.Body, githubCommentMarker) {
 					continue
 				}
+				// A factory command ("/factory unlock-red …") is for the job's
+				// own steps, which read it from the issue; it is no reply.
+				if isFactoryCommand(comment.Body) {
+					continue
+				}
 				number, ok := issueNumberFromURL(comment.IssueURL)
 				if !ok {
 					continue
@@ -667,4 +672,14 @@ func parseNextLink(header, baseEndpoint string) string {
 		return candidate
 	}
 	return ""
+}
+
+// factoryCommandPrefix starts a comment the factory's steps act on, such as
+// "/factory unlock-red <files>", which a revise round reads from the job's
+// issue. Machinist leaves it alone: as a reply it would rerun the job from
+// the start and throw away the work the command is for.
+const factoryCommandPrefix = "/factory "
+
+func isFactoryCommand(body string) bool {
+	return strings.HasPrefix(strings.TrimSpace(body), factoryCommandPrefix)
 }
