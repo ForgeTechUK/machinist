@@ -3,6 +3,8 @@ package harness
 import (
 	"bytes"
 	"errors"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -362,5 +364,42 @@ func TestEffortReachesClaudeAndPi(t *testing.T) {
 	plain, _ := Agent{Name: "fix", Harness: "claude"}.Command("s", "p")
 	if slices.Contains(plain, "--effort") {
 		t.Fatalf("no effort asked, args = %v", plain)
+	}
+}
+
+func TestAgyFormatPricesARunFromTheConfiguredPrices(t *testing.T) {
+	t.Setenv(PricesEnv, `{"gemini-4-neon":{"input":2,"cached_input":0.5,"output":10}}`)
+	usage, err := Agy{}.Format(strings.NewReader(agyStream), io.Discard, "/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := (10850*2 + 6579*0.5 + (83+42)*10) / 1e6
+	if usage == nil || usage.CostUnknown || math.Abs(usage.Cost-want) > 1e-9 {
+		t.Fatalf("usage = %+v, want cost %v", usage, want)
+	}
+}
+
+func TestAgyFormatLeavesCostUnknownForAnUnpricedModel(t *testing.T) {
+	t.Setenv(PricesEnv, `{"gemini-4-carbon":{"input":2,"cached_input":0.5,"output":10}}`)
+	usage, err := Agy{}.Format(strings.NewReader(agyStream), io.Discard, "/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage == nil || !usage.CostUnknown || usage.Cost != 0 {
+		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+func TestParsePricesRejectsBadPrices(t *testing.T) {
+	for _, text := range []string{`{`, `{"m":{"input":-1}}`} {
+		if _, err := ParsePrices(text); err == nil {
+			t.Errorf("ParsePrices(%q) accepted", text)
+		}
+	}
+	if prices, err := ParsePrices(" "); err != nil || prices != nil {
+		t.Errorf("empty = %v, %v", prices, err)
+	}
+	if got := BaseModel("gemini-4-neon-xhigh"); got != "gemini-4-neon" {
+		t.Errorf("BaseModel = %q", got)
 	}
 }

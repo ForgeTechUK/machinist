@@ -329,9 +329,9 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 
 	stopCheckpoints()
 	stopEvents()
-	if d.drained.Load() && ctx.Err() != nil && result.State == runner.StateCancelled {
-		// The runner is stopping and its drain limit passed: this step was
-		// cut short, not failed. Leave the run to its lease, which expires and
+	if ctx.Err() != nil && (d.drained.Load() && result.State == runner.StateCancelled || endedByStop(result)) {
+		// The runner is stopping and its drain limit passed, or its stop
+		// terminated the step: this step was cut short, not failed. Leave the run to its lease, which expires and
 		// resumes it from the state the last finished step saved.
 		d.sendInterrupted(request.RunID)
 	} else {
@@ -350,6 +350,21 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 	if err := os.RemoveAll(d.runDirectory(request.RunID)); err != nil {
 		fmt.Fprintf(d.log, "machinist: remove run %s: %v\n", request.RunID, err)
 	}
+}
+
+// endedByStop reports whether a failed result is the runner's own stop killing
+// the step (SIGTERM, so exit 143 or a terminated process) rather than the
+// step's failure.
+func endedByStop(result runner.RunResult) bool {
+	if result.State != runner.StateFailed {
+		return false
+	}
+	for _, sign := range []string{"signal: terminated", "exit status 143", "exit code 143", "status 143"} {
+		if strings.Contains(result.Error, sign) {
+			return true
+		}
+	}
+	return false
 }
 
 // keepLease renews the lease. It stops the agent when the control plane says so
