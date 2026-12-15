@@ -203,7 +203,7 @@ const DoctorFile = "doctor.json"
 
 // BacklogFile is where a step leaves the work waiting to become jobs (a JSON
 // object with "queued" and "blocked" lists), for the jobs board. At most
-// MaxControlFileBytes.
+// MaxBacklogBytes.
 const BacklogFile = "backlog.json"
 
 // Ship is what the merge step found, which decides whether the control plane
@@ -247,6 +247,11 @@ const (
 	// MaxControlFileBytes caps a single control file read from $MACHINIST_DIR
 	// (such as result.md or a gate's details file).
 	MaxControlFileBytes = 64 << 10
+	// MaxBacklogBytes caps BacklogFile, which lists every open ticket the
+	// factory could build: from 14 Dec, with 156 for a person, it passed
+	// MaxControlFileBytes and the board kept a day-old backlog (Martyn,
+	// 15 Dec: 1 MiB).
+	MaxBacklogBytes = 1 << 20
 )
 
 // GitHubToken is a new token for a run's repository, for a runner whose run

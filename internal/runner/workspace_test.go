@@ -636,6 +636,17 @@ func TestLeftBacklogPassesOnlyAJSONObject(t *testing.T) {
 	if got := leftBacklog(control); string(got) != `{"queued":[],"blocked":[]}` {
 		t.Fatalf("object = %s", got)
 	}
+	// A backlog past an ordinary control file's limit still reaches the
+	// board, up to MaxBacklogBytes (15 Dec: 156 tickets for a person).
+	big := `{"human":["` + strings.Repeat("x", 2*protocol.MaxControlFileBytes) + `"]}`
+	write(big)
+	if got := leftBacklog(control); string(got) != big {
+		t.Fatalf("a %d-byte backlog was dropped", len(big))
+	}
+	write(`{"human":["` + strings.Repeat("x", protocol.MaxBacklogBytes) + `"]}`)
+	if got, why := readBacklog(control); got != nil || !strings.Contains(why, "larger than") {
+		t.Fatalf("a backlog over MaxBacklogBytes: %d bytes passed, why %q", len(got), why)
+	}
 }
 
 func TestOnFailureRunsAfterAFailedStepAndCarriesTheDoctor(t *testing.T) {
