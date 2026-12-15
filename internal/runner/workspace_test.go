@@ -644,8 +644,8 @@ func TestLeftBacklogPassesOnlyAJSONObject(t *testing.T) {
 		t.Fatalf("a %d-byte backlog was dropped", len(big))
 	}
 	write(`{"human":["` + strings.Repeat("x", protocol.MaxBacklogBytes) + `"]}`)
-	if got := leftBacklog(control); got != nil {
-		t.Fatal("a backlog over MaxBacklogBytes passed")
+	if got, why := readBacklog(control); got != nil || !strings.Contains(why, "larger than") {
+		t.Fatalf("a backlog over MaxBacklogBytes: %d bytes passed, why %q", len(got), why)
 	}
 }
 

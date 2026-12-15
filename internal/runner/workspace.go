@@ -432,6 +432,15 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			output.State, output.Error = StateFailed, err.Error()
 		}
 	}
+	if output.State == StateSucceeded {
+		var refused string
+		output.Backlog, refused = readBacklog(workspace.Control)
+		if refused != "" {
+			// Never silent again: from 14 Dec the board kept a day-old
+			// backlog while every newer one was dropped unsaid.
+			_ = log.appendOutput("stderr", []byte("machinist: the jobs board keeps its last backlog: "+refused+"\n"))
+		}
+	}
 	if err := log.close(); err != nil && output.Error == "" {
 		output.Error = err.Error()
 	}
@@ -439,7 +448,6 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 	output.Patch = savedPatch(workspace.Control)
 	if output.State == StateSucceeded {
 		output.Ship = handedOver(workspace.Control)
-		output.Backlog = leftBacklog(workspace.Control)
 	}
 	return output
 }
@@ -499,15 +507,24 @@ func leftDoctor(control string) json.RawMessage {
 // leftBacklog is the backlog a step left in protocol.BacklogFile, or nil. A
 // file that is not a JSON object, or is too large, leaves none.
 func leftBacklog(control string) json.RawMessage {
+	backlog, _ := readBacklog(control)
+	return backlog
+}
+
+// readBacklog is leftBacklog, with why a file that is there was refused.
+func readBacklog(control string) (json.RawMessage, string) {
 	body, err := readControlFileUpTo(control, protocol.BacklogFile, protocol.MaxBacklogBytes)
-	if err != nil || body == "" || len(body) > protocol.MaxBacklogBytes {
-		return nil
+	if err != nil {
+		return nil, err.Error()
+	}
+	if body == "" {
+		return nil, ""
 	}
 	var object map[string]json.RawMessage
 	if json.Unmarshal([]byte(body), &object) != nil {
-		return nil
+		return nil, protocol.BacklogFile + " is not a JSON object"
 	}
-	return json.RawMessage(body)
+	return json.RawMessage(body), ""
 }
 
 // handedOver is the pull request a step handed to the control plane in
