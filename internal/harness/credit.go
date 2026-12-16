@@ -242,8 +242,19 @@ func creditDir(dir string) string {
 	return filepath.Join(dir, "out")
 }
 
-// MarkOut records that the harness is out of credit until then, for every
-// step on the machine.
+// CreditPool is the credit allowance the agent draws on, the name MarkOut
+// and OutUntil keep it under. Antigravity gives Claude models an allowance
+// apart from Gemini's, so Claude through agy is "agy-claude", and Gemini
+// running out leaves it free. Every other harness has one pool.
+func (a Agent) CreditPool() string {
+	if a.Harness == "agy" && strings.Contains(strings.ToLower(a.Model), "claude") {
+		return "agy-claude"
+	}
+	return a.Harness
+}
+
+// MarkOut records that the credit pool (Agent.CreditPool) is out of credit
+// until then, for every step on the machine.
 func MarkOut(dir, harnessName string, until time.Time) error {
 	if !harnessMarker.MatchString(harnessName) {
 		return nil
@@ -269,7 +280,7 @@ func MarkOut(dir, harnessName string, until time.Time) error {
 	return os.Rename(temp.Name(), filepath.Join(out, harnessName))
 }
 
-// OutUntil reports when the harness's credit comes back, if it is out now.
+// OutUntil reports when the credit pool's credit comes back, if it is out now.
 func OutUntil(dir, harnessName string) (time.Time, bool) {
 	if !harnessMarker.MatchString(harnessName) {
 		return time.Time{}, false

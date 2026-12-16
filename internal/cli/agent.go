@@ -91,15 +91,16 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 		if code == 0 {
 			return nil
 		}
-		// Out of credit is not the step failing: mark the harness out for
+		// Out of credit is not the step failing: mark its credit pool out for
 		// every step on the machine and run the step on the next choice.
 		// The workspace keeps what the agent did; the next starts fresh.
 		if until, out := harness.OutOfCredit(chosen.Harness, tail.String()); out && command.Context().Err() == nil {
-			if markErr := harness.MarkOut(seatDir, chosen.Harness, until); markErr != nil {
-				return fmt.Errorf("agent %s: %s is out of credit, and marking it out failed: %w", chosen.Name, chosen.Harness, markErr)
+			pool := chosen.CreditPool()
+			if markErr := harness.MarkOut(seatDir, pool, until); markErr != nil {
+				return fmt.Errorf("agent %s: %s is out of credit, and marking it out failed: %w", chosen.Name, pool, markErr)
 			}
 			fmt.Fprintf(options.stdout, "%s%s is out of credit until %s; running %s on its next choice\n",
-				harness.ActionPrefix, chosen.Harness, until.Local().Format("15:04"), chosen.Name)
+				harness.ActionPrefix, pool, until.Local().Format("15:04"), chosen.Name)
 			continue
 		}
 		return &runner.OutcomeError{State: runner.State(fmt.Sprintf("agent %s exited with status %d", chosen.Name, code)), ExitCode: code}

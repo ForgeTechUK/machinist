@@ -149,3 +149,27 @@ func TestChooseSkipsAHarnessThatIsOutAndHoldsWhenAllAre(t *testing.T) {
 		t.Fatalf("held until %v; want claude's reset, the soonest", heldUntil)
 	}
 }
+
+func TestClaudeThroughAgyKeepsItsOwnAllowanceWhenGeminiIsOut(t *testing.T) {
+	fakeProgram(t, "agy")
+	agent, err := ParseAgent("red-spec", "---\nharness: agy\nmodel: gemini-4-neon-high\nfallback:\n  - harness: agy\n    model: claude-opus-5-5-high\n---\nJudge it.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	at := time.Now()
+	if got := agent.CreditPool(); got != "agy" {
+		t.Fatalf("Gemini through agy draws on %q; want agy", got)
+	}
+	if err := MarkOut(dir, agent.CreditPool(), at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	chosen, seat, err := agent.Choose(t.Context(), Seats{}, dir, nil, nil)
+	seat.Release()
+	if err != nil || chosen.Model != "claude-opus-5-5-high" || chosen.CreditPool() != "agy-claude" {
+		t.Fatalf("chose %+v, %v; want Claude through agy on its own allowance", chosen, err)
+	}
+	if back, out := agent.CreditBack(dir); out {
+		t.Fatalf("CreditBack = %v; Claude through agy still has credit", back)
+	}
+}

@@ -85,7 +85,7 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 		var soonest time.Time
 		withCredit := 0
 		for _, choice := range choices {
-			if until, out := OutUntil(dir, choice.Harness); out {
+			if until, out := OutUntil(dir, choice.CreditPool()); out {
 				if soonest.IsZero() || until.Before(soonest) {
 					soonest = until
 				}
@@ -126,7 +126,7 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 func (a Agent) CreditBack(dir string) (time.Time, bool) {
 	var soonest time.Time
 	for _, choice := range a.Choices() {
-		until, out := OutUntil(dir, choice.Harness)
+		until, out := OutUntil(dir, choice.CreditPool())
 		if !out {
 			return time.Time{}, false
 		}
