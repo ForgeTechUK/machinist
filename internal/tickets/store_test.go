@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1843,5 +1844,33 @@ func TestQuotaCreditAndRewindRetriesDoNotSpendTheDoctorsRetries(t *testing.T) {
 	got, _ := store.Ticket(t.Context(), ticket.ID)
 	if want := []string{"quota:claude", "credit:implement", "Rewind:red", "ci:flake", "red:bookkeeping", "credit:review"}; strings.Join(got.DoctorSignatures, ",") != strings.Join(want, ",") {
 		t.Fatalf("signatures = %v, want %v", got.DoctorSignatures, want)
+	}
+}
+
+func TestClaimRunGivesARankedRunFirstAndOldestFirstWithinARank(t *testing.T) {
+	store := openStore(t)
+	build := createTicket(t, store, "api:1")
+	fix := createTicket(t, store, "api:2")
+	laterBuild := createTicket(t, store, "api:3")
+	laterFix := createTicket(t, store, "api:4")
+	for _, ticket := range []Ticket{build, fix, laterBuild, laterFix} {
+		rank := func(string) int { return 0 }
+		if ticket.ID == fix.ID || ticket.ID == laterFix.ID {
+			rank = func(string) int { return 1 }
+		}
+		if _, err := store.QueueRankedRun(t.Context(), ticket.ID, "claude", rank); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var order []string
+	for range 4 {
+		claim, err := store.ClaimRun(t.Context(), "runner-1", []string{"claude"}, time.Now().Add(time.Minute), nil)
+		if err != nil || claim == nil {
+			t.Fatalf("claim = %+v, err = %v", claim, err)
+		}
+		order = append(order, claim.Ticket.ID)
+	}
+	if want := []string{fix.ID, laterFix.ID, build.ID, laterBuild.ID}; !slices.Equal(order, want) {
+		t.Fatalf("claimed %v, want %v", order, want)
 	}
 }

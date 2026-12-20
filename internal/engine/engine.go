@@ -431,11 +431,12 @@ func (e *Engine) advance(ctx context.Context, ticket tickets.Ticket) error {
 		return e.apply(ctx, ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed, Message: message})
 	}
 	cfg := e.configForTicket(ticket.ID, ticket.UpdatedAt)
-	if _, ok := cfg.factory.Preset(ticket.Agent); !ok {
+	preset, ok := cfg.factory.Preset(ticket.Agent)
+	if !ok {
 		return e.apply(ctx, ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed, Message: missingPresetMessage(ticket.Agent)})
 	}
 	// The ticket can leave working between the listing and here. Then there is nothing to run.
-	if _, err = e.Store.QueueRun(ctx, ticket.ID, protocol.StepsHarness); errors.Is(err, tickets.ErrNotWorking) {
+	if _, err = e.Store.QueueRankedRun(ctx, ticket.ID, protocol.StepsHarness, preset.Priority.Rank); errors.Is(err, tickets.ErrNotWorking) {
 		return nil
 	}
 	return err

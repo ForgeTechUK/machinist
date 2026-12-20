@@ -834,8 +834,15 @@ func TestPostgresMigrationV14KeepsTheDoctorsNote(t *testing.T) {
 }
 
 func TestPostgresMigrationV15KeepsAResumeCallsPayload(t *testing.T) {
-	last := postgresMigrations[len(postgresMigrations)-1]
+	last := postgresMigrationAt(t, 15)
 	if last.version != 15 || !strings.Contains(strings.Join(last.statements, "\n"), `ALTER TABLE tickets ADD COLUMN IF NOT EXISTS resume_payload`) {
+		t.Fatalf("latest postgres migration = %+v", last)
+	}
+}
+
+func TestPostgresMigrationV16RanksRuns(t *testing.T) {
+	last := postgresMigrations[len(postgresMigrations)-1]
+	if last.version != 16 || !strings.Contains(strings.Join(last.statements, "\n"), `ALTER TABLE runs ADD COLUMN IF NOT EXISTS priority`) {
 		t.Fatalf("latest postgres migration = %+v", last)
 	}
 }

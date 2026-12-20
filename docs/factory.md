@@ -56,6 +56,8 @@ the same steps in the same order. `default_pipeline` in `config.yaml` (or its le
 # pipelines/default.yaml
 description: Clone the repository, run Claude Code on the prompt and open one pull request.
 runs_on: [macos]      # optional; require runner labels (omit to match any runner)
+priority:             # optional; runners claim these runs before any other queued run
+  from: [test]        #   runs that resume from these steps (or all: true for every run)
 
 steps:
   - name: checkout
@@ -124,7 +126,7 @@ harness: agy
 model: gemini-4-neon-high
 ```
 
-`extends` inherits the base pipeline's steps, `timeout`, `harness`, `model`, `runs_on`, `inputs`,
+`extends` inherits the base pipeline's steps, `timeout`, `harness`, `model`, `runs_on`, `priority`, `inputs`,
 `on_merge` and (when omitted) `description`. Set `runs_on:` on the child pipeline to replace the
 inherited host labels (or `runs_on: []` to clear them and match any runner). Set `on_merge:` on
 the child pipeline to replace the inherited merge triggers (or `on_merge: []` to clear them).
@@ -566,6 +568,15 @@ Jobs of quiet automations (`server.quiet_automations`, such as dispatch) are
 hidden from the Board and List by default; a toggle above the board shows
 them. Beside it, **Last dispatch** says when the automation that reports the
 backlog last ran, with a **Failed** pill when its newest job failed.
+
+#### Priority runs
+
+Runners claim queued runs oldest first, except that a run of a pipeline with
+`priority: {all: true}`, or one resuming from a step its `priority.from`
+names, goes before every other queued run (oldest first among those). The
+factory gives it to the work that unblocks the merge queue: its conflict and
+queue-fix pipelines, and a build resumed from its fix steps. A priority run
+still waits for a free slot; it never stops a running step.
 
 #### Pricing agy runs
 

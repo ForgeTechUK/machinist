@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, kind TEXT NOT NULL, reviewer TEXT NOT NULL DEFAULT '', harness TEXT NOT NULL, runner TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL, lease_expires_at TEXT, tokens INTEGER, cost REAL, report TEXT, failed_step TEXT NOT NULL DEFAULT '',
   resume_from_step TEXT NOT NULL DEFAULT '', checkpoint_run_id TEXT NOT NULL DEFAULT '', queued_at TEXT, started_at TEXT, ended_at TEXT,
-  cancel_requested_at TEXT, seq INTEGER NOT NULL DEFAULT 0);
+  cancel_requested_at TEXT, seq INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_agent_run ON runs(ticket_id) WHERE kind='agent' AND status IN ('queued','running');
 CREATE INDEX IF NOT EXISTS runs_status ON runs(status);
 CREATE INDEX IF NOT EXISTS runs_ticket_status ON runs(ticket_id, status);
@@ -617,7 +617,7 @@ func openSQLite(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = addColumns(db, "runs", "failed_step TEXT NOT NULL DEFAULT ''", "resume_from_step TEXT NOT NULL DEFAULT ''", "checkpoint_run_id TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err = addColumns(db, "runs", "failed_step TEXT NOT NULL DEFAULT ''", "resume_from_step TEXT NOT NULL DEFAULT ''", "checkpoint_run_id TEXT NOT NULL DEFAULT ''", "priority INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -2288,17 +2288,17 @@ func cancelQueuedRuns(ctx context.Context, q querier, ticketID string, now time.
 	return err
 }
 
-func (s *Store) queueRun(ctx context.Context, q querier, ticketID, kind, reviewer, harness, resumeFromStep, checkpointRunID string, now time.Time) (string, error) {
+func (s *Store) queueRun(ctx context.Context, q querier, ticketID, kind, reviewer, harness, resumeFromStep, checkpointRunID string, priority int, now time.Time) (string, error) {
 	id, err := randomHex(12)
 	if err != nil {
 		return "", err
 	}
 	id = "run_" + id
-	insertQuery := `INSERT INTO runs(id,ticket_id,kind,reviewer,harness,status,resume_from_step,checkpoint_run_id,queued_at,seq) VALUES(?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM runs))`
+	insertQuery := `INSERT INTO runs(id,ticket_id,kind,reviewer,harness,status,resume_from_step,checkpoint_run_id,priority,queued_at,seq) VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM runs))`
 	if s.dialect == dialectPostgres {
-		insertQuery = `INSERT INTO runs(id,ticket_id,kind,reviewer,harness,status,resume_from_step,checkpoint_run_id,queued_at) VALUES(?,?,?,?,?,?,?,?,?)`
+		insertQuery = `INSERT INTO runs(id,ticket_id,kind,reviewer,harness,status,resume_from_step,checkpoint_run_id,priority,queued_at) VALUES(?,?,?,?,?,?,?,?,?,?)`
 	}
-	_, err = q.ExecContext(ctx, insertQuery, id, ticketID, kind, reviewer, harness, RunQueued, resumeFromStep, checkpointRunID, stamp(now))
+	_, err = q.ExecContext(ctx, insertQuery, id, ticketID, kind, reviewer, harness, RunQueued, resumeFromStep, checkpointRunID, priority, stamp(now))
 	return id, err
 }
 
@@ -2514,6 +2514,13 @@ func (s *Store) LastReport(ctx context.Context, ticketID string) (string, error)
 // QueueRun adds an agent run for a working ticket. The state is read in the same
 // transaction, so a ticket that was cancelled or merged a moment ago gets no run.
 func (s *Store) QueueRun(ctx context.Context, ticketID, harness string) (Run, error) {
+	return s.QueueRankedRun(ctx, ticketID, harness, nil)
+}
+
+// QueueRankedRun is QueueRun with the run's claim rank: rank gets the step
+// the run resumes from ("" from the start), and ClaimRun hands out higher
+// ranks first. A nil rank is the default rank, 0.
+func (s *Store) QueueRankedRun(ctx context.Context, ticketID, harness string, rank func(resumeFromStep string) int) (Run, error) {
 	var run Run
 	err := s.inTx(ctx, func(tx querier) error {
 		ticket, err := s.loadTicketForUpdate(ctx, tx, ticketID)
@@ -2527,7 +2534,11 @@ func (s *Store) QueueRun(ctx context.Context, ticketID, harness string) (Run, er
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(resume_from_step,''),COALESCE(resume_checkpoint_run,'') FROM tickets WHERE id=?`, ticketID).Scan(&resumeFromStep, &checkpointRunID); err != nil {
 			return err
 		}
-		id, err := s.queueRun(ctx, tx, ticketID, RunKindAgent, "", harness, resumeFromStep, checkpointRunID, s.now())
+		priority := 0
+		if rank != nil {
+			priority = rank(resumeFromStep)
+		}
+		id, err := s.queueRun(ctx, tx, ticketID, RunKindAgent, "", harness, resumeFromStep, checkpointRunID, priority, s.now())
 		if err != nil {
 			return err
 		}
@@ -2589,8 +2600,8 @@ const maxClaimRetries = 32
 
 var errClaimContended = errors.New("claim contended")
 
-// ClaimRun gives the oldest queued run for these harnesses whose ticket accept
-// allows to a runner, and marks waiting input as read by it. A nil accept
+// ClaimRun gives the oldest queued run of the highest rank (QueueRankedRun) for
+// these harnesses whose ticket accept allows to a runner, and marks waiting input as read by it. A nil accept
 // allows every ticket. It returns nil when no such run is queued.
 func (s *Store) ClaimRun(ctx context.Context, runner string, harnesses []string, leaseUntil time.Time, accept func(Ticket) bool) (*Claim, error) {
 	if len(harnesses) == 0 {
@@ -2601,7 +2612,7 @@ func (s *Store) ClaimRun(ctx context.Context, runner string, harnesses []string,
 	for _, harness := range harnesses {
 		arguments = append(arguments, harness)
 	}
-	selectQuery := `SELECT ` + runColumns + ` FROM runs WHERE status=? AND kind='agent' AND harness IN (` + placeholders + `) ORDER BY seq ASC, id ASC`
+	selectQuery := `SELECT ` + runColumns + ` FROM runs WHERE status=? AND kind='agent' AND harness IN (` + placeholders + `) ORDER BY priority DESC, seq ASC, id ASC`
 
 	for range maxClaimRetries {
 		candidate, err := firstAccepted(ctx, s.q(), selectQuery, arguments, accept)
