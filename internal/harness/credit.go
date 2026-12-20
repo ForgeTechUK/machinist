@@ -215,6 +215,13 @@ const creditWait = "out of model credit until "
 
 var creditWaitLine = regexp.MustCompile(regexp.QuoteMeta(creditWait) + `(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
 
+// SeatWaitError is the error of a step that parked because every seat its
+// agent may take stayed in use (ErrSeatsFull). It carries the credit-wait
+// phrase, so the control plane parks and resumes the job the same way.
+func SeatWaitError(agent string, until time.Time) string {
+	return fmt.Sprintf("agent %s is %s%s (every seat it may take is in use)", agent, creditWait, until.UTC().Format(time.RFC3339))
+}
+
 // CreditWaitError is the error of a step that parked because every harness
 // its agent may run on is out of credit until Until.
 func CreditWaitError(agent string, until time.Time, out map[string]time.Time) string {
@@ -242,13 +249,19 @@ func creditDir(dir string) string {
 	return filepath.Join(dir, "out")
 }
 
-// CreditPool is the credit allowance the agent draws on, the name MarkOut
-// and OutUntil keep it under. Antigravity gives Claude models an allowance
-// apart from Gemini's, so Claude through agy is "agy-claude", and Gemini
-// running out leaves it free. Every other harness has one pool.
+// CreditPool is the pool the agent draws on: the name MarkOut and OutUntil
+// keep its credit under, and SeatsEnv limits its seats by. Antigravity gives
+// Claude models an allowance apart from Gemini's, so Claude through agy is
+// "agy-claude", and Gemini running out leaves it free. Mistral through pi
+// runs on its own server slots, apart from Qwen's, so it is "pi-mistral".
+// Every other harness has one pool.
 func (a Agent) CreditPool() string {
-	if a.Harness == "agy" && strings.Contains(strings.ToLower(a.Model), "claude") {
+	model := strings.ToLower(a.Model)
+	switch {
+	case a.Harness == "agy" && strings.Contains(model, "claude"):
 		return "agy-claude"
+	case a.Harness == "pi" && strings.Contains(model, "mistral"):
+		return "pi-mistral"
 	}
 	return a.Harness
 }

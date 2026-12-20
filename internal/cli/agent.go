@@ -71,6 +71,13 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 			fmt.Fprintf(options.stdout, "%sEvery harness this agent may run on is out of credit (%s); waiting until %s\n",
 				harness.ActionPrefix, harness.OutLine(harness.OutNow(seatDir)), until.Local().Format("15:04"))
 		})
+		if errors.Is(err, harness.ErrSeatsFull) {
+			back := time.Now().Add(harness.SeatRetry)
+			line := harness.SeatWaitError(agent.Name, back)
+			result.Until = back.UTC()
+			fmt.Fprintf(options.stdout, "%s%s; parking the job until then\n", harness.ActionPrefix, line)
+			return &runner.OutcomeError{State: runner.State(line), ExitCode: harness.CreditExitCode}
+		}
 		if err != nil {
 			return fmt.Errorf("agent %s: %w", name, err)
 		}
@@ -137,8 +144,8 @@ func agentTurn(control, name string) (system, task string, agent harness.Agent, 
 	// A step that names an excluded harness may not run it either, and its
 	// fallbacks drop the excluded ones.
 	again, err := agent.Exclude(excluded)
-	if err != nil || again.Harness != agent.Harness {
-		return "", "", harness.Agent{}, fmt.Errorf("%s: MACHINIST_HARNESS %s is excluded", harness.ExcludeEnv, agent.Harness)
+	if err != nil || again.Harness != agent.Harness || again.Model != agent.Model {
+		return "", "", harness.Agent{}, fmt.Errorf("%s: MACHINIST_HARNESS %s (model %q) is excluded", harness.ExcludeEnv, agent.Harness, agent.Model)
 	}
 	agent = again
 	header := fmt.Sprintf("You are working in a clone of %s on branch %s.",
