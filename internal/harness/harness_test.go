@@ -321,6 +321,23 @@ func TestAgentExcludeDropsHarnessesFromItsChoices(t *testing.T) {
 	}
 }
 
+func TestAgentExcludeCanDropOneModelOfAHarness(t *testing.T) {
+	agent := Agent{Name: "red-spec", Harness: "agy", Model: "gemini-4-neon-high",
+		Fallbacks: []Choice{{Harness: "pi", Model: "forgestruck-mistral-nano"}, {Harness: "claude", Model: "opus"}, {Harness: "pi", Model: "forgestruck-default"}}}
+	got, err := agent.Exclude([]string{"pi:Forgestruck-Default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Choice{{Harness: "pi", Model: "forgestruck-mistral-nano"}, {Harness: "claude", Model: "opus"}}
+	if got.Harness != "agy" || !reflect.DeepEqual(got.Fallbacks, want) {
+		t.Fatalf("Exclude(pi:forgestruck-default) = %+v; want Qwen out and Mistral through pi kept", got)
+	}
+	noModel := Agent{Name: "x", Harness: "pi"}
+	if same, err := noModel.Exclude([]string{"pi:forgestruck-default"}); err != nil || same.Harness != "pi" {
+		t.Fatalf("a choice with no model was dropped by a model's exclusion: %+v, %v", same, err)
+	}
+}
+
 func TestLogAgentAppendsOneLineEachAcrossSteps(t *testing.T) {
 	path := filepath.Join(t.TempDir(), AgentLogFile)
 	for _, agent := range []protocol.Agent{{Name: "architecture", Harness: "claude", Model: "opus"}, {Name: "revise", Harness: "agy"}} {

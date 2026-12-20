@@ -104,7 +104,9 @@ func MergeOverride(baseHarness, baseModel, overHarness, overModel string) (strin
 
 // ExcludeEnv names harnesses, comma-separated, that no agent may run on in
 // this step: they are dropped from the agent's choices, and its first
-// remaining choice becomes its harness.
+// remaining choice becomes its harness. An entry harness:model drops only
+// that model through the harness (pi:forgestruck-default leaves another pi
+// model in), and never a choice that names no model.
 const ExcludeEnv = "MACHINIST_EXCLUDE_HARNESS"
 
 // FallbackEnv replaces the agent's fallbacks after any override, as
@@ -130,24 +132,35 @@ func ParseFallbacks(value string) ([]Choice, error) {
 	return choices, nil
 }
 
-// Exclude returns a copy of the agent without the named harnesses among its
-// choices. It fails when nothing is left.
+// Exclude returns a copy of the agent without the named harnesses, or
+// harness:model pairs, among its choices (ExcludeEnv). It fails when nothing
+// is left.
 func (a Agent) Exclude(names []string) (Agent, error) {
-	skip := map[string]bool{}
+	skipHarness := map[string]bool{}
+	skipModel := map[Choice]bool{}
 	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" {
-			skip[name] = true
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if h, m, ok := strings.Cut(name, ":"); ok {
+			skipModel[Choice{Harness: h, Model: strings.ToLower(m)}] = true
+		} else {
+			skipHarness[name] = true
 		}
 	}
-	if len(skip) == 0 {
+	if len(skipHarness) == 0 && len(skipModel) == 0 {
 		return a, nil
 	}
+	skip := func(c Choice) bool {
+		return skipHarness[c.Harness] || skipModel[Choice{Harness: c.Harness, Model: strings.ToLower(c.Model)}]
+	}
 	choices := make([]Choice, 0, len(a.Fallbacks)+1)
-	if !skip[a.Harness] {
-		choices = append(choices, Choice{Harness: a.Harness, Model: a.Model})
+	if first := (Choice{Harness: a.Harness, Model: a.Model}); !skip(first) {
+		choices = append(choices, first)
 	}
 	for _, choice := range a.Fallbacks {
-		if !skip[choice.Harness] {
+		if !skip(choice) {
 			choices = append(choices, choice)
 		}
 	}

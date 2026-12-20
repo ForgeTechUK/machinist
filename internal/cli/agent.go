@@ -137,8 +137,8 @@ func agentTurn(control, name string) (system, task string, agent harness.Agent, 
 	// A step that names an excluded harness may not run it either, and its
 	// fallbacks drop the excluded ones.
 	again, err := agent.Exclude(excluded)
-	if err != nil || again.Harness != agent.Harness {
-		return "", "", harness.Agent{}, fmt.Errorf("%s: MACHINIST_HARNESS %s is excluded", harness.ExcludeEnv, agent.Harness)
+	if err != nil || again.Harness != agent.Harness || again.Model != agent.Model {
+		return "", "", harness.Agent{}, fmt.Errorf("%s: MACHINIST_HARNESS %s (model %q) is excluded", harness.ExcludeEnv, agent.Harness, agent.Model)
 	}
 	agent = again
 	header := fmt.Sprintf("You are working in a clone of %s on branch %s.",
