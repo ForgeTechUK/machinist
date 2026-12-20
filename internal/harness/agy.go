@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Agy runs Google's Antigravity CLI in print mode and reads its stream-json
@@ -53,8 +55,11 @@ type agyEvent struct {
 
 // agyUsage is what agy reports spending. total_tokens is input plus output;
 // cache reads are counted apart, so they are added here, as for the other
-// harnesses. agy reports no cost.
+// harnesses. agy reports no cost, so Format works it out from PricesEnv.
 type agyUsage struct {
+	InputTokens     int64 `json:"input_tokens"`
+	OutputTokens    int64 `json:"output_tokens"`
+	ThinkingTokens  int64 `json:"thinking_tokens"`
 	TotalTokens     int64 `json:"total_tokens"`
 	CacheReadTokens int64 `json:"cache_read_tokens"`
 }
@@ -72,6 +77,8 @@ func (Agy) Format(r io.Reader, w io.Writer, cwd string) (*Usage, error) {
 	var usage *Usage
 	var model string
 	var text strings.Builder
+	var reported *agyUsage
+	prices, pricesErr := pricesFromEnv()
 	err := eachLine(r, w, cwd, func(line string) ([]string, bool) {
 		var e agyEvent
 		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &e) != nil || !agyEvents[e.Event] {
@@ -115,6 +122,7 @@ func (Agy) Format(r io.Reader, w io.Writer, cwd string) (*Usage, error) {
 			return nil, true
 		case "result":
 			if e.Result.Usage != nil {
+				reported = e.Result.Usage
 				usage = &Usage{Tokens: e.Result.Usage.TotalTokens + e.Result.Usage.CacheReadTokens, CostUnknown: true}
 			}
 			if e.Result.Status != "SUCCESS" {
@@ -124,11 +132,38 @@ func (Agy) Format(r io.Reader, w io.Writer, cwd string) (*Usage, error) {
 		}
 		return nil, true
 	})
+	if usage != nil && reported != nil {
+		usage.Cost, usage.CostUnknown = agyCost(prices, pricesErr, model, *reported, os.Stderr)
+	}
 	// A run cut off mid-answer still shows what the agent had said.
 	if said := strings.TrimSpace(text.String()); err == nil && said != "" {
 		_, err = fmt.Fprintln(w, unlinkFiles(cwd, said))
 	}
 	return withModel(usage, model), err
+}
+
+// warnedModels are the models a missing price was already reported for.
+var warnedModels sync.Map
+
+// agyCost prices a run's tokens. A model with no price, or prices that can't be
+// read, leaves the cost unknown, and says so once on stderr, which the step's log carries.
+func agyCost(prices Prices, pricesErr error, model string, used agyUsage, warn io.Writer) (float64, bool) {
+	cost, ok := prices.Cost(model, used.InputTokens, used.CacheReadTokens, used.OutputTokens+used.ThinkingTokens)
+	if ok {
+		return cost, false
+	}
+	key := BaseModel(model)
+	if _, warned := warnedModels.LoadOrStore(key, true); !warned {
+		switch {
+		case pricesErr != nil:
+			fmt.Fprintf(warn, "warning: no cost for agy: %v\n", pricesErr)
+		case model == "":
+			fmt.Fprintf(warn, "warning: no cost for agy: the run named no model to price\n")
+		default:
+			fmt.Fprintf(warn, "warning: no cost for agy model %s: add it to %s\n", key, PricesEnv)
+		}
+	}
+	return 0, true
 }
 
 // agyError finds the words of a failed result, which may be a string or an

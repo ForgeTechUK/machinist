@@ -567,6 +567,19 @@ hidden from the Board and List by default; a toggle above the board shows
 them. Beside it, **Last dispatch** says when the automation that reports the
 backlog last ran, with a **Failed** pill when its newest job failed.
 
+#### Pricing agy runs
+
+Antigravity reports tokens but no cost. A runner prices its runs from
+`MACHINIST_PRICES` in its `env` list: JSON of dollars per million tokens, keyed
+by Gemini model name without the effort suffix:
+
+```
+MACHINIST_PRICES={"gemini-4-neon":{"input":1.25,"cached_input":0.31,"output":10}}
+```
+
+An agent on `gemini-4-neon-high` is priced from the `gemini-4-neon` entry. A
+model with no entry reports no cost and logs one warning.
+
 #### Fallback harnesses and seats
 
 A runner can limit how many agents run on a harness at once, with
