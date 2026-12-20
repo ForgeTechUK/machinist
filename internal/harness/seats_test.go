@@ -3,6 +3,7 @@
 package harness
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,4 +91,77 @@ func TestAgentLinesRoundTrip(t *testing.T) {
 	if _, ok := ParseAgentLine("▸ Read file"); ok {
 		t.Fatal("an action line read as an agent line")
 	}
+}
+
+func TestChooseGivesUpOnAFullSeatPoolSoTheStepCanPark(t *testing.T) {
+	agent, err := ParseAgent("review", "---\nharness: pi\nmodel: forgestruck-mistral-nano\n---\nReview it.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	seats := Seats{"pi-mistral": 1}
+	_, seat, err := agent.Choose(t.Context(), seats, dir, nil, nil)
+	if err != nil || seat == nil {
+		t.Fatalf("first seat: %v, %v", seat, err)
+	}
+	defer seat.Release()
+	oldPoll, oldPark := seatPoll, SeatParkAfter
+	seatPoll, SeatParkAfter = 5*time.Millisecond, 30*time.Millisecond
+	t.Cleanup(func() { seatPoll, SeatParkAfter = oldPoll, oldPark })
+	if _, _, err := agent.Choose(t.Context(), seats, dir, nil, nil); !errors.Is(err, ErrSeatsFull) {
+		t.Fatalf("Choose with every seat taken = %v; want ErrSeatsFull", err)
+	}
+	line := SeatWaitError("review", time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC))
+	if until, ok := CreditWaitUntil(line); !ok || !until.Equal(time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)) {
+		t.Fatalf("the control plane can't read the seat wait %q", line)
+	}
+}
+
+func TestMistralHasSeatsOfItsOwnAndWaitersGetThemInOrder(t *testing.T) {
+	mistral, err := ParseAgent("review-spec", "---\nharness: pi\nmodel: forgestruck-mistral-nano\n---\nReview it.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	qwen, _ := ParseAgent("green", "---\nharness: pi\nmodel: forgestruck-default\n---\nBuild it.\n")
+	dir := t.TempDir()
+	seats := ParseSeats("pi=1,pi-mistral=1")
+	_, qwenSeat, err := qwen.Choose(t.Context(), seats, dir, nil, nil)
+	if err != nil || qwenSeat == nil {
+		t.Fatalf("Qwen's seat: %v, %v", qwenSeat, err)
+	}
+	defer qwenSeat.Release()
+	_, held, err := mistral.Choose(t.Context(), seats, dir, nil, nil)
+	if err != nil || held == nil {
+		t.Fatalf("Mistral's seat with Qwen's taken: %v, %v; want its own pool", held, err)
+	}
+
+	// Two jobs wait for the one Mistral seat; the first to ask gets it.
+	oldPoll, oldPark := seatPoll, SeatParkAfter
+	seatPoll, SeatParkAfter = 5*time.Millisecond, 40*time.Millisecond
+	t.Cleanup(func() { seatPoll, SeatParkAfter = oldPoll, oldPark })
+	t.Setenv("MACHINIST_BRANCH", "machinist/t_first")
+	if _, _, err := mistral.Choose(t.Context(), seats, dir, nil, nil); !errors.Is(err, ErrSeatsFull) {
+		t.Fatalf("first waiter = %v; want it parked", err)
+	}
+	t.Setenv("MACHINIST_BRANCH", "machinist/t_second")
+	if _, _, err := mistral.Choose(t.Context(), seats, dir, nil, nil); !errors.Is(err, ErrSeatsFull) {
+		t.Fatalf("second waiter = %v; want it parked", err)
+	}
+	held.Release()
+	if _, seat, err := mistral.Choose(t.Context(), seats, dir, nil, nil); !errors.Is(err, ErrSeatsFull) {
+		seat.Release()
+		t.Fatalf("the second waiter took the free seat before the first: %v", err)
+	}
+	t.Setenv("MACHINIST_BRANCH", "machinist/t_first")
+	_, seat, err := mistral.Choose(t.Context(), seats, dir, nil, nil)
+	if err != nil || seat == nil {
+		t.Fatalf("the first waiter, back from parking: %v, %v", seat, err)
+	}
+	seat.Release()
+	t.Setenv("MACHINIST_BRANCH", "machinist/t_second")
+	_, seat, err = mistral.Choose(t.Context(), seats, dir, nil, nil)
+	if err != nil || seat == nil {
+		t.Fatalf("the second waiter, once the first has its seat: %v, %v", seat, err)
+	}
+	seat.Release()
 }
