@@ -386,6 +386,12 @@ var postgresMigrations = []postgresMigration{
 			`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS resume_payload TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 16,
+		statements: []string{
+			`ALTER TABLE runs ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 0`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {

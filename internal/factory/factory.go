@@ -136,6 +136,9 @@ type Preset struct {
 	// Inputs are the named parameters this preset accepts, injected into steps
 	// as MACHINIST_INPUT_<UPPER(NAME)>.
 	Inputs map[string]Input
+	// Priority says which of the preset's runs a runner claims before any
+	// other queued run, whatever was queued first.
+	Priority Priority
 	// OnMerge lists downstream presets started automatically once a job's pull
 	// request merges.
 	OnMerge []TriggerSpec
@@ -562,6 +565,7 @@ type rawPreset struct {
 	model       string
 	runsOn      []string
 	hasRunsOn   bool
+	priority    *Priority
 	inputs      map[string]Input
 	onMerge     []TriggerSpec
 	hasOnMerge  bool
@@ -893,7 +897,11 @@ func parsePreset(name, body string, agents map[string]harness.Agent) (rawPreset,
 		Harness     string    `yaml:"harness"`
 		Model       string    `yaml:"model"`
 		RunsOn      *[]string `yaml:"runs_on"`
-		Inputs      map[string]struct {
+		Priority    *struct {
+			All  bool     `yaml:"all"`
+			From []string `yaml:"from"`
+		} `yaml:"priority"`
+		Inputs map[string]struct {
 			Description string  `yaml:"description"`
 			Default     *string `yaml:"default"`
 		} `yaml:"inputs"`
@@ -981,7 +989,12 @@ func parsePreset(name, body string, agents map[string]harness.Agent) (rawPreset,
 		}
 		onFailure = &runner.Step{Name: OnFailureStep, Run: hook.Run, TimeoutMillis: hookTimeout.Milliseconds(), Harness: hook.Harness, Model: strings.TrimSpace(hook.Model)}
 	}
+	var priority *Priority
+	if settings.Priority != nil {
+		priority = &Priority{All: settings.Priority.All, From: slices.Clone(settings.Priority.From)}
+	}
 	preset := rawPreset{
+		priority:    priority,
 		onFailure:   onFailure,
 		name:        name,
 		extends:     settings.Extends,
@@ -1144,6 +1157,7 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 			timeout:     base.timeout,
 			runsOn:      slices.Clone(base.runsOn),
 			hasRunsOn:   base.hasRunsOn,
+			priority:    base.priority.clone(),
 			inputs:      cloneInputs(base.inputs),
 			onMerge:     cloneTriggerSpecs(base.onMerge),
 			hasOnMerge:  base.hasOnMerge,
@@ -1162,6 +1176,9 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 		if current.hasRunsOn {
 			merged.runsOn = slices.Clone(current.runsOn)
 			merged.hasRunsOn = true
+		}
+		if current.priority != nil {
+			merged.priority = current.priority.clone()
 		}
 		if current.hasOnMerge {
 			merged.onMerge = cloneTriggerSpecs(current.onMerge)
@@ -1461,7 +1478,11 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 				Model:             effModel,
 			}
 		}
+		if err := done.priority.validate(steps); err != nil {
+			return nil, fmt.Errorf("pipeline %s: %w", name, err)
+		}
 		presets[name] = Preset{
+			Priority:    done.priority.value(),
 			Name:        done.name,
 			Description: done.description,
 			Extends:     done.extends,

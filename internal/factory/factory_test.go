@@ -1242,3 +1242,66 @@ steps:
 		t.Fatalf("approve: maybe: err = %v", err)
 	}
 }
+
+func TestPresetPriorityRanksItsRunsAndIsInherited(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"presets/build.yaml": `description: A build whose queue fixes go first.
+priority:
+  from: [fix-1]
+steps:
+  - name: build
+    run: echo build
+  - name: fix-1
+    run: echo fix
+`,
+		"presets/conflict.yaml": `description: Every run goes first.
+priority:
+  all: true
+steps:
+  - name: resolve
+    run: echo resolve
+`,
+		"presets/plain.yaml": `description: No priority.
+steps:
+  - name: build
+    run: echo build
+`,
+		"presets/child.yaml": `description: Inherits the build's priority.
+extends: build
+`,
+	})
+	loaded, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		preset, from string
+		want         int
+	}{
+		{"build", "", RankDefault},
+		{"build", "build", RankDefault},
+		{"build", "fix-1", RankPriority},
+		{"child", "fix-1", RankPriority},
+		{"conflict", "", RankPriority},
+		{"conflict", "resolve", RankPriority},
+		{"plain", "", RankDefault},
+	}
+	for _, c := range cases {
+		if got := loaded.Presets[c.preset].Priority.Rank(c.from); got != c.want {
+			t.Errorf("%s from %q: rank %d, want %d", c.preset, c.from, got, c.want)
+		}
+	}
+
+	bad := writeFiles(t, map[string]string{
+		"presets/bad.yaml": `description: Names a step it lacks.
+priority:
+  from: [fix-9]
+steps:
+  - name: build
+    run: echo build
+`,
+	})
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), `priority.from names "fix-9"`) {
+		t.Fatalf("err = %v, want an unknown step", err)
+	}
+}
