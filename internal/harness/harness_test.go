@@ -113,6 +113,8 @@ const piStream = `{"type":"agent_start"}
 {"type":"tool_execution_end","toolCallId":"c1","toolName":"read","isError":false}
 {"type":"tool_execution_start","toolCallId":"c2","toolName":"bash","args":{"command":"go test ./...\necho done"}}
 {"type":"tool_execution_end","toolCallId":"c2","toolName":"bash","isError":true}
+{"type":"tool_execution_start","toolCallId":"c3","toolName":"web_search","args":{"queries":["go retry backoff","jitter"]}}
+{"type":"tool_execution_start","toolCallId":"c4","toolName":"fetch_content","args":{"url":"https://pkg.go.dev/time"}}
 {"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"ignored"}]}}
 {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Fixed the retry."}],"usage":{"input":100,"output":20,"cacheRead":5,"cacheWrite":5,"cost":{"total":0.25}},"stopReason":"stop"}}
 {"type":"turn_end"}
@@ -130,6 +132,8 @@ func TestPiFormatTurnsEventsIntoLines(t *testing.T) {
 		ActionPrefix + "Read upload.go",
 		ActionPrefix + "Run go test ./...",
 		"  failed: bash",
+		ActionPrefix + "Search the web for go retry backoff (and 1 more)",
+		ActionPrefix + "Fetch https://pkg.go.dev/time",
 		"Fixed the retry.",
 		"Finished after 1 turns",
 	}, "\n") + "\n"
