@@ -578,6 +578,19 @@ factory gives it to the work that unblocks the merge queue: its conflict and
 queue-fix pipelines, and a build resumed from its fix steps. A priority run
 still waits for a free slot; it never stops a running step.
 
+#### Pricing agy runs
+
+Antigravity reports tokens but no cost. A runner prices its runs from
+`MACHINIST_PRICES` in its `env` list: JSON of dollars per million tokens, keyed
+by Gemini model name without the effort suffix:
+
+```
+MACHINIST_PRICES={"gemini-4-neon":{"input":1.25,"cached_input":0.31,"output":10}}
+```
+
+An agent on `gemini-4-neon-high` is priced from the `gemini-4-neon` entry. A
+model with no entry reports no cost and logs one warning.
+
 #### Fallback harnesses and seats
 
 A runner can limit how many agents run on a harness at once, with

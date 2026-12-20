@@ -119,6 +119,24 @@ func piAction(e piEvent, cwd string) string {
 		return "Search for " + firstLine(text("pattern"), 120)
 	case "find", "ls":
 		return "Find " + firstLine(text("pattern")+text("path"), 120)
+	case "web_search":
+		return "Search the web for " + firstLine(text("query")+firstOf(e.Args["queries"]), 120)
+	case "fetch_content":
+		return "Fetch " + firstLine(text("url")+firstOf(e.Args["urls"]), 160)
 	}
 	return "Use " + e.ToolName
+}
+
+// firstOf names the first of a tool's list argument, and how many more there
+// are, so a batched web search reads as one line.
+func firstOf(value any) string {
+	list, _ := value.([]any)
+	if len(list) == 0 {
+		return ""
+	}
+	first, _ := list[0].(string)
+	if len(list) > 1 {
+		first += fmt.Sprintf(" (and %d more)", len(list)-1)
+	}
+	return first
 }
