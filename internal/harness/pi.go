@@ -32,12 +32,11 @@ type piEvent struct {
 	Args     map[string]any `json:"args"`
 	IsError  bool           `json:"isError"`
 	Message  struct {
-		Role    string `json:"role"`
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-		Usage struct {
+		Role string `json:"role"`
+		// Content is a list of blocks, or a plain string (Pi's system
+		// message), so it is read by text() and never fails the event.
+		Content json.RawMessage `json:"content"`
+		Usage   struct {
 			Input      int64 `json:"input"`
 			Output     int64 `json:"output"`
 			CacheRead  int64 `json:"cacheRead"`
@@ -51,16 +50,46 @@ type piEvent struct {
 	} `json:"message"`
 }
 
-var piEvents = map[string]bool{"agent_start": true, "agent_end": true, "turn_start": true, "turn_end": true, "message_start": true, "message_update": true, "message_end": true, "tool_execution_start": true, "tool_execution_update": true, "tool_execution_end": true}
+// text is the message's text blocks, or its content when that is a string.
+func (e piEvent) text() []string {
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(e.Message.Content, &blocks) != nil {
+		var plain string
+		if json.Unmarshal(e.Message.Content, &plain) != nil || strings.TrimSpace(plain) == "" {
+			return nil
+		}
+		return []string{strings.TrimSpace(plain)}
+	}
+	var lines []string
+	for _, block := range blocks {
+		if text := strings.TrimSpace(block.Text); block.Type == "text" && text != "" {
+			lines = append(lines, text)
+		}
+	}
+	return lines
+}
 
-// Format copies Pi's JSON events from r to w as readable lines.
+// Format copies Pi's JSON events from r to w as readable lines. Every line
+// that is a Pi event is Pi's to show or hide: an event this doesn't render
+// (the session header, the system prompt with each tool's schema, streamed
+// updates) shows nothing, rather than tens of kilobytes of JSON. Lines that
+// are not JSON events, such as a crash, are copied as they are.
 func (Pi) Format(r io.Reader, w io.Writer, cwd string) (*Usage, error) {
 	var usage *Usage
 	turns := 0
 	err := eachLine(r, w, cwd, func(line string) ([]string, bool) {
-		var e piEvent
-		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &e) != nil || !piEvents[e.Type] {
+		var head struct {
+			Type string `json:"type"`
+		}
+		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &head) != nil || head.Type == "" {
 			return nil, false
+		}
+		var e piEvent
+		if json.Unmarshal([]byte(line), &e) != nil {
+			return nil, true
 		}
 		switch e.Type {
 		case "agent_start":
@@ -85,12 +114,7 @@ func (Pi) Format(r io.Reader, w io.Writer, cwd string) (*Usage, error) {
 			}
 			usage.Tokens += u.Input + u.Output + u.CacheRead + u.CacheWrite
 			usage.Cost += u.Cost.Total
-			var lines []string
-			for _, block := range e.Message.Content {
-				if text := strings.TrimSpace(block.Text); block.Type == "text" && text != "" {
-					lines = append(lines, text)
-				}
-			}
+			lines := e.text()
 			if e.Message.StopReason == "error" && e.Message.ErrorMessage != "" {
 				lines = append(lines, "Stopped: "+firstLine(e.Message.ErrorMessage, 200))
 			}
