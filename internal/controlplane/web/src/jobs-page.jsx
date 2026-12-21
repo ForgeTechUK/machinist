@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, CirclePause, Columns3, List, Lock, Plus, RefreshCw, Rows3, UserRound } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CirclePause, LoaderCircle, Columns3, List, Lock, Plus, RefreshCw, Rows3, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
@@ -9,7 +9,7 @@ import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
   backlogLink, backlogOf, capMeter, lastDispatch, queueLabel, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
-  mergeGateRisk, newestFirst, orderSources, paginationOf, quickCounts, quickFilters, runningJobs,
+  mergeGateRisk, newestFirst, orderSources, paginationOf, queueAsk, quickCounts, quickFilters, runningJobs,
   showsBacklog, sourceLabel, sourcesOf, ticketsPath,
 } from "./jobs.js";
 import { PRChip } from "./pr-chip.jsx";
@@ -99,7 +99,44 @@ function GateBadge({ ticket }) {
   </span>;
 }
 
-function JobCard({ ticket, state, showState, progress, now }) {
+// Approve gives the person's ok to a pull request the merge queue holds for
+// it, from the card. It asks once more, showing what the queue wants a person
+// for and the commit the ok is given at. The queue refuses an ok for any other
+// head, so a push after the board loaded is never approved unseen.
+function Approve({ ask, onDone, onSignedOut }) {
+  const [step, setStep] = useState("idle");
+  const [error, setError] = useState("");
+  const short = ask.head.slice(0, 8);
+  async function approve() {
+    setStep("sending");
+    setError("");
+    try {
+      await api(`/api/v1/merge-queue/${ask.n}/ok`, { method: "POST", body: { sha: ask.head } });
+      setStep("sent");
+      onDone?.();
+    } catch (failure) {
+      if (failure instanceof SignedOutError) return onSignedOut?.();
+      setError(failure.message);
+      setStep("confirm");
+    }
+  }
+  if (step === "sent") return <p className="board-card-approve" role="status"><Check className="size-3.5" aria-hidden="true" />Approved at {short}. It moves to Waiting to merge on the queue's next pass.</p>;
+  if (step === "idle") {
+    return <div className="board-card-approve">
+      <Button variant="outline" size="sm" onClick={() => setStep("confirm")} aria-label={`Approve #${ask.n}`}><Check className="size-3.5" aria-hidden="true" />Approve</Button>
+    </div>;
+  }
+  return <div className="board-card-approve" role="group" aria-label={`Approve #${ask.n}`}>
+    <p className="board-card-ask">Needs your ok: {ask.asks.join("; ")}</p>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="board-card-approve-buttons">
+      <Button size="sm" onClick={approve} disabled={step === "sending"} aria-label={`Give your ok to #${ask.n} at ${short}`}>{step === "sending" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <Check className="size-3.5" aria-hidden="true" />}Ok at {short}</Button>
+      <Button variant="ghost" size="sm" onClick={() => { setStep("idle"); setError(""); }} disabled={step === "sending"}>Not now</Button>
+    </div>
+  </div>;
+}
+
+function JobCard({ ticket, state, showState, progress, now, ask, onApproved, onSignedOut }) {
   const isGate = state === "waiting";
   const pipelineName = ticket.pipeline || ticket.preset || ticket.agent;
   const hasPipeline = Boolean(pipelineName);
@@ -120,6 +157,7 @@ function JobCard({ ticket, state, showState, progress, now }) {
       {queueLabel(ticket) && <span className="preset-badge queue-badge" title="Merge queue label">{queueLabel(ticket)}</span>}
       <RiskBadge ticket={ticket} />
     </div>}
+    {ask && <Approve ask={ask} onDone={onApproved} onSignedOut={onSignedOut} />}
   </li>;
 }
 
@@ -160,7 +198,24 @@ function IssueCard({ item, blocked, human, canRun, onDoNext, pending }) {
 // running can be read at a glance. Blocked and the foot of Queued are GitHub
 // issues not started yet. Done is capped to the 20 most recent jobs, and
 // hides what ended more than 48 hours ago unless asked to show it.
-function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, backlogs, canRun, onDoNext, pendingNext, showHidden, onShowHidden }) {
+// useMergeQueue reads the merge queue's view while the board shows a pull
+// request held for someone's ok, so those cards can offer it. Without a merge
+// queue service, or for a viewer, it stays null and no card offers anything.
+function useMergeQueue(enabled) {
+  const [queue, setQueue] = useState(null);
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let stopped = false;
+    const load = () => api("/api/v1/merge-queue").then(got => { if (!stopped) setQueue(got?.configured ? got.view : null); }).catch(() => {});
+    load();
+    const timer = setInterval(load, 30000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [enabled, nonce]);
+  return [queue, () => setNonce(value => value + 1)];
+}
+
+function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, backlogs, canRun, canApprove, onSignedOut, onDoNext, pendingNext, showHidden, onShowHidden }) {
   const ticking = useNow(running.size > 0);
   const now = Math.max(ticking, Date.now());
   const board = boardOf(tickets, running, { doneLimit: boardDoneLimit, now, showHidden });
@@ -169,6 +224,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
   const issues = backlog || { queued: [], blocked: [], human: [] };
   const issueKey = item => `${item.repo}#${item.number}`;
   const meter = capMeter(backlogs);
+  const [queue, reloadQueue] = useMergeQueue(canApprove && board.needs_you.some(job => job.ticket.pr_number));
   return <div className="board-wrap">
     {meter && <p className="cap-meter" role="status">
       <strong>{meter.live} live / {meter.cap}</strong>
@@ -183,7 +239,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
         {cards.length + issueCards.length
           ? <ul className="board-cards">
-            {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci" || job.state === "waiting_for_credit"} progress={progress.get(job.ticket.id)} now={now} />)}
+            {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || column.key === "sent_back" || job.state === "waiting_for_ci" || job.state === "waiting_for_credit"} progress={progress.get(job.ticket.id)} now={now} ask={column.key === "needs_you" && canApprove ? queueAsk(job.ticket, queue) : null} onApproved={reloadQueue} onSignedOut={onSignedOut} />)}
             {(column.key === "human" ? issueCards.filter(item => !item.claimed) : issueCards).map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked" || column.key === "human"} human={column.key === "human"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
             {column.key === "human" && [["Stale claim?", item => item.claimed && isStale(item)], ["Elsewhere", item => item.claimed && !isStale(item)]].map(([label, match]) => issueCards.some(match) && <React.Fragment key={label}>
               <li className="board-subhead" aria-hidden="true">{label}</li>
@@ -583,7 +639,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     {isLoaded && <div className="page-updating" data-refreshing={showRefreshing || undefined}>
       {hasAnyJobs && shownCount === 0 && <p className="empty">No jobs match these filters. <button type="button" className="link-button" onClick={() => { changeSource(""); changeQuick(""); }}>Show all jobs</button></p>}
       {shownCount > 0 && (view === "board"
-        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} backlog={backlog} backlogs={backlogs !== undefined ? backlogs : fetchedBacklogs} canRun={canRun} onDoNext={doNext} pendingNext={pendingNext} showHidden={showHidden} onShowHidden={toggleHidden} />
+        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} backlog={backlog} backlogs={backlogs !== undefined ? backlogs : fetchedBacklogs} canRun={canRun} canApprove={role === "admin"} onSignedOut={onSignedOut} onDoNext={doNext} pendingNext={pendingNext} showHidden={showHidden} onShowHidden={toggleHidden} />
         : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} />)}
     </div>}
   </div>;

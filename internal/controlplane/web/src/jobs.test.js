@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { boardColumns, isSentBack, queueAsk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -356,7 +356,8 @@ test("a finished job's card goes where its pull request stands in the merge queu
   assert.equal(prColumn(pr(["queue:hold"])), "merge_queue");
   assert.equal(prColumn(pr(["queue:failed"])), "sent_back");
   assert.equal(prColumn(pr(["queue:done", "needs-martyn"])), "needs_you", "held for a person beats in the queue");
-  assert.equal(prColumn(pr([])), "needs_you");
+  assert.equal(prColumn(pr([])), "merge_queue", "a factory fix or retro outside the queue waits for the scheduled review");
+  assert.equal(prColumn(pr(["queue:done", "needs-martyn", "queue:resolving"])), "sent_back");
   assert.equal(prColumn(pr(["queue:done", "needs-martyn", "martyn-ok"])), "merge_queue", "an ok answers its needs- label");
   assert.equal(prColumn(pr(["queue:failed", "needs-martyn", "martyn-ok"])), "sent_back", "red is the factory's to fix first");
   assert.equal(prColumn(pr(["queue:conflict", "needs-martyn"])), "sent_back");
@@ -364,9 +365,11 @@ test("a finished job's card goes where its pull request stands in the merge queu
   assert.equal(jobState(pr(["queue:hold"])), "in_merge_queue");
   assert.equal(jobState(pr(["queue:failed", "needs-martyn", "martyn-ok"])), "sent_back");
   assert.equal(jobState(pr(["needs-martyn"])), "needs_you");
-  assert.equal(stateLabels.in_merge_queue, "In merge queue");
+  assert.equal(stateLabels.in_merge_queue, "Waiting to merge");
   assert.ok(isFinished("sent_back") && isFinished("in_merge_queue"));
   assert.equal(queueLabel(pr(["product:core", "queue:failed"])), "queue:failed");
+  assert.equal(queueLabel(pr(["queue:done", "martyn-ok", "queue:failed", "needs-martyn"])), "queue:failed", "the card names why it was sent back");
+  assert.equal(queueLabel(pr(["queue:done", "needs-martyn"])), "needs-martyn");
   const board = boardOf([pr(["queue:done"]), pr(["queue:failed"]), pr(["needs-martyn"])]);
   assert.deepEqual([board.merge_queue.length, board.sent_back.length, board.needs_you.length], [1, 1, 1]);
 });
@@ -400,7 +403,7 @@ test("whyNeedsYou reads the doctor's note, then the merge queue's ask", () => {
   assert.equal(ask.ask, "Retry it yourself.");
   const held = { state: "pr_ready", pr_number: 3877, pr_labels: ["queue:done", "needs-martyn"] };
   assert.match(whyNeedsYou(held, { next: [{ n: 3877, needs_ok: ["a new dependency: x"] }] }).why, /new dependency/);
-  assert.match(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: [] }).what, /no merge-queue label/);
+  assert.equal(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: [] }), null, "a pull request outside the queue waits for the scheduled review");
   assert.equal(whyNeedsYou({ state: "pr_ready", pr_number: 9, pr_labels: ["queue:done"] }), null, "a queued pull request needs nobody");
   assert.equal(whyNeedsYou({ state: "failed" }), null);
 });
@@ -417,4 +420,35 @@ test("a job parked for model credit waits in Queued, not Needs you", () => {
   assert.deepEqual(board.needs_you.map(job => job.ticket.id), ["t_2"]);
   assert.equal(matchesQuick(parked, false, "needs_person"), false);
   assert.equal(matchesQuick(gated, false, "needs_person"), true);
+});
+
+test("a job whose pull request the merge queue sent back stays in Sent back while its fix runs", () => {
+  const job = (id, state, labels, extra = {}) => ({ id, state, pr_number: 7, pr_labels: labels, updated_at: "2026-12-21T18:34:00Z", ...extra });
+  const fixing = job("fixing", "working", ["queue:done", "martyn-ok", "queue:failed", "needs-martyn"]);
+  const waiting = job("waiting", "working", ["queue:conflict"], { updated_at: "2026-12-21T18:00:00Z" });
+  const resolving = job("resolving", "failed", ["queue:done", "queue:resolving"]);
+  const merged = job("merged", "done", ["queue:failed"], { pr_state: "merged" });
+  const gone = job("gone", "working", ["queue:failed"], { pr_state: "closed" });
+  const board = boardOf([waiting, fixing, resolving, merged, gone], new Set(["fixing"]), { now: Date.parse("2026-12-21T20:00:00Z") });
+  assert.deepEqual(board.sent_back.map(one => one.ticket.id), ["fixing", "waiting", "resolving"], "the running fix first, then the order runners take them");
+  assert.deepEqual(board.sent_back.map(one => one.state), ["running", "queued", "failed"], "the card still says whether its fix is running");
+  assert.deepEqual(board.done.map(one => one.ticket.id), ["merged"]);
+  assert.deepEqual(board.queued.map(one => one.ticket.id), ["gone"], "a closed pull request is nothing to send back");
+  assert.equal(isSentBack({ pr_labels: ["queue:failed"] }), false, "no pull request, nothing sent back");
+});
+
+test("the board's columns run left to right in the order work flows", () => {
+  assert.deepEqual(boardColumns.map(column => column.label), ["Blocked", "Needs a human", "Queued", "Sent back", "Running", "Needs you", "Waiting to merge", "Done"]);
+});
+
+test("queueAsk offers an ok only for a pull request the merge queue holds for one", () => {
+  const head = "a".repeat(40);
+  const queue = { next: [{ n: 5, head, needs_ok: ["a new dependency"] }], held: [{ n: 6, head, needs_ok: [] }, { n: 7, head: "short", needs_ok: ["x"] }] };
+  const job = (n, labels) => ({ state: "pr_ready", pr_number: n, pr_labels: labels });
+  assert.deepEqual(queueAsk(job(5, ["queue:done", "needs-martyn"]), queue), { n: 5, head, asks: ["a new dependency"] });
+  assert.equal(queueAsk(job(6, ["queue:done", "needs-martyn"]), queue), null, "nothing asked");
+  assert.equal(queueAsk(job(7, ["queue:done", "needs-martyn"]), queue), null, "no full head commit to give it at");
+  assert.equal(queueAsk(job(5, ["queue:done", "needs-martyn", "queue:failed"]), queue), null, "sent back is fixed first");
+  assert.equal(queueAsk(job(5, ["queue:done", "needs-martyn"]), null), null);
+  assert.equal(queueAsk(job(8, ["queue:done", "needs-martyn"]), queue), null);
 });

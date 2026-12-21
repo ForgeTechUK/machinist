@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
 const now = new Date().toISOString();
-const fromLinear = { id: "t_lin", title: "Fix the toasts", repo: "owner/repo", agent: "default", state: "pr_ready", source: "linear", source_url: "https://linear.app/team/issue/ENG-158/fix", pr_number: 12, pr_state: "open", created_at: now, updated_at: now };
+const fromLinear = { id: "t_lin", title: "Fix the toasts", repo: "owner/repo", agent: "default", state: "pr_ready", source: "linear", source_url: "https://linear.app/team/issue/ENG-158/fix", pr_number: 12, pr_state: "open", shipping: '{"hold":"merge gate requires human review"}', created_at: now, updated_at: now };
 const fromCurl = { id: "t_api", title: "Bump the deps", repo: "owner/repo", agent: "default", state: "done", source: "api", pr_number: 9, pr_state: "merged", created_at: now, updated_at: now };
 
 async function load(context, file) {
