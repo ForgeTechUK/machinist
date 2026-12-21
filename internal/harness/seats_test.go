@@ -153,9 +153,9 @@ func TestMistralHasSeatsOfItsOwnAndWaitersGetThemInOrder(t *testing.T) {
 		t.Fatalf("second waiter = %v; want it parked", err)
 	}
 	held.Release()
-	if _, seat, err := mistral.Choose(t.Context(), seats, dir, nil, nil); !errors.Is(err, ErrSeatsFull) {
-		seat.Release()
-		t.Fatalf("the second waiter took the free seat before the first: %v", err)
+	// While the first is still looking, the second lets it go first.
+	if queueTurn(dir, "pi-mistral", "machinist_t_second") || !queueTurn(dir, "pi-mistral", "machinist_t_first") {
+		t.Fatal("the second waiter goes before the first")
 	}
 	t.Setenv("MACHINIST_BRANCH", "machinist/t_first")
 	_, seat, err := mistral.Choose(t.Context(), seats, dir, nil, nil)
@@ -169,4 +169,33 @@ func TestMistralHasSeatsOfItsOwnAndWaitersGetThemInOrder(t *testing.T) {
 		t.Fatalf("the second waiter, once the first has its seat: %v, %v", seat, err)
 	}
 	seat.Release()
+}
+
+// A step that parked, or whose job failed, must not hold a free seat empty:
+// on 21 Dec one Claude seat of 15 was in use while 16 jobs failed waiting
+// behind tickets nobody was coming back for.
+func TestATicketNobodyIsWaitingOnHoldsNoOneBack(t *testing.T) {
+	dir := t.TempDir()
+	clock := time.Now()
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = time.Now })
+	pools := []string{"claude"}
+	joinQueues(dir, "gone", pools)
+	clock = clock.Add(time.Second)
+	joinQueues(dir, "waiting", pools)
+	if queueTurn(dir, "claude", "waiting") {
+		t.Fatal("the later waiter goes before one still looking")
+	}
+	clock = clock.Add(queueFresh + time.Second)
+	joinQueues(dir, "waiting", pools)
+	if !queueTurn(dir, "claude", "waiting") {
+		t.Fatal("a ticket nobody is waiting on holds the queue")
+	}
+	// Back from parking, it still goes ahead of those who asked later.
+	clock = clock.Add(SeatRetry - time.Minute)
+	joinQueues(dir, "gone", pools)
+	joinQueues(dir, "waiting", pools)
+	if !queueTurn(dir, "claude", "gone") || queueTurn(dir, "claude", "waiting") {
+		t.Fatal("a step back from parking lost its place")
+	}
 }

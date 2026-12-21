@@ -93,7 +93,7 @@ func (a Agent) Choices() []Agent {
 // pool with no seat limit always has one. When every choice that has credit
 // is full, it queues for a seat in each of their pools, oldest first, so
 // waiting jobs get the seats in the order they asked (queueTurn), and waits,
-// calling waiting once; after SeatParkAfter it returns ErrSeatsFull, keeping
+// calling waiting once with the first of them; after SeatParkAfter it returns ErrSeatsFull, keeping
 // its place in the queue for when the parked step comes back. When every choice is out of credit, it waits for
 // the first to come back, calling held with when that is, at once and then
 // every heldEvery. The seat it returns is held until Release.
@@ -106,6 +106,7 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 		var soonest time.Time
 		withCredit := 0
 		var full []string
+		var wanted Agent
 		for _, choice := range choices {
 			if until, out := OutUntil(dir, choice.CreditPool()); out {
 				if soonest.IsZero() || until.Before(soonest) {
@@ -119,6 +120,9 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 			if limit <= 0 {
 				leaveQueues(dir, me)
 				return choice, nil, nil
+			}
+			if len(full) == 0 {
+				wanted = choice
 			}
 			full = append(full, pool)
 			if !queueTurn(dir, pool, me) {
@@ -143,7 +147,7 @@ func (a Agent) Choose(ctx context.Context, seats Seats, dir string, waiting func
 			}
 		} else {
 			if !told && waiting != nil {
-				waiting(a)
+				waiting(wanted)
 				told = true
 			}
 			// Every seat taken for long: the step parks, as it does for
@@ -261,6 +265,12 @@ func queueName() string {
 // than a parked step's SeatRetry, so it keeps its place while parked.
 var queueStale = SeatRetry + 5*time.Minute
 
+// queueFresh is how recently a step must have looked for its ticket to hold
+// others back. A step that parked or died looks no more: its ticket keeps the
+// time it asked, so it goes first when it comes back, but the seats don't
+// stand empty for it meanwhile.
+var queueFresh = 30 * time.Second
+
 func queueDir(dir, pool string) string {
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), "machinist-seats")
@@ -294,9 +304,9 @@ func leaveQueues(dir, me string) {
 	}
 }
 
-// queueTurn reports whether the step may take a seat in the pool now: the
-// queue is empty, or its own ticket is the oldest live one. A step with no
-// ticket yet lets those waiting go first.
+// queueTurn reports whether the step may take a seat in the pool now: no other
+// step is waiting there, or its own ticket is older than those of the steps
+// that are. A step with no ticket yet lets those waiting go first.
 func queueTurn(dir, pool, me string) bool {
 	qdir := queueDir(dir, pool)
 	entries, err := os.ReadDir(qdir)
@@ -316,6 +326,9 @@ func queueTurn(dir, pool, me string) bool {
 		}
 		if now().Sub(info.ModTime()) > queueStale {
 			_ = os.Remove(path)
+			continue
+		}
+		if entry.Name() != me && now().Sub(info.ModTime()) > queueFresh {
 			continue
 		}
 		body, _ := os.ReadFile(path)
