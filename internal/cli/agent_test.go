@@ -430,6 +430,32 @@ func TestAgentWritesItsResult(t *testing.T) {
 	if code != harness.CreditExitCode || got.Outcome != OutcomeParked || got.Exit != harness.CreditExitCode || !got.Until.Equal(back) {
 		t.Fatalf("parked: code %d, result %+v; want until %v", code, got, back)
 	}
+
+	// Every seat taken parks too, until a time the control plane can read
+	// from the line a script writes again from the result.
+	busy := t.TempDir()
+	t.Setenv(harness.SeatDirEnv, busy)
+	t.Setenv(harness.SeatsEnv, "claude=1")
+	_, seat, err := harness.Agent{Name: "other", Harness: "claude"}.Choose(t.Context(), harness.Seats{"claude": 1}, busy, nil, nil)
+	if err != nil || seat == nil {
+		t.Fatalf("take the only seat: %v, %v", seat, err)
+	}
+	defer seat.Release()
+	patience := harness.SeatParkAfter
+	harness.SeatParkAfter = time.Millisecond
+	t.Cleanup(func() { harness.SeatParkAfter = patience })
+	code, got = run("exit 0\n")
+	if code != harness.CreditExitCode || got.Outcome != OutcomeParked {
+		t.Fatalf("seats taken: code %d, result %+v; want it parked", code, got)
+	}
+	said, err := json.Marshal(got.Until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "machinist: agent review is out of model credit until " + strings.Trim(string(said), `"`)
+	if until, ok := harness.CreditWaitUntil(line); !ok || !until.Equal(got.Until) || got.Until.Nanosecond() != 0 {
+		t.Fatalf("the control plane reads %q as %v, %v", line, until, ok)
+	}
 }
 
 // In turbo mode an agent whose file names pi runs on Sonnet, and the job's
