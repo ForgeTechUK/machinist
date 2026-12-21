@@ -134,6 +134,16 @@ func (s *Store) q() querier {
 	return dbQuerier{db: s.db, dialect: s.dialect}
 }
 
+// jsonText is the SQL for a top-level key of a JSON object kept as text, as
+// text, or ” when the column or the key is empty. A JSON true reads as 'true'
+// on PostgreSQL and '1' on SQLite.
+func (d dbDialect) jsonText(column, key string) string {
+	if d == dialectPostgres {
+		return `COALESCE(NULLIF(` + column + `, '')::jsonb->>'` + key + `', '')`
+	}
+	return `COALESCE(CAST(json_extract(NULLIF(` + column + `, ''), '$.` + key + `') AS TEXT), '')`
+}
+
 func (s *Store) forUpdate() string {
 	return s.dialect.forUpdate()
 }

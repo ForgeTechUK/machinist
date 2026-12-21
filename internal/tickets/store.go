@@ -1512,9 +1512,11 @@ const boardFailedOpenFor = 14 * 24 * time.Hour
 // person (AskPerson) stays until it is answered; an open pull request to redo
 // or a question the doctor asked stays for boardFailedOpenFor. Its one
 // argument is the oldest updated_at such a failure may have.
-const boardOpen = `state IN ('working','waiting','pr_ready') OR (state = 'failed' AND COALESCE(pr_state, '') NOT IN ('merged','closed') AND (
-  COALESCE(NULLIF(doctor, '')::jsonb->>'for_person', '') <> '' OR (updated_at >= ? AND (
-    COALESCE(pr_state, '') = 'open' OR COALESCE(NULLIF(doctor, '')::jsonb->>'needs_you', '') = 'true'))))`
+func (s *Store) boardOpen() string {
+	return `state IN ('working','waiting','pr_ready') OR (state = 'failed' AND COALESCE(pr_state, '') NOT IN ('merged','closed') AND (
+  ` + s.dialect.jsonText("doctor", "for_person") + ` <> '' OR (updated_at >= ? AND (
+    COALESCE(pr_state, '') = 'open' OR ` + s.dialect.jsonText("doctor", "needs_you") + ` IN ('true', '1')))))`
+}
 
 // ListBoardTickets returns every matching active (queued, running, waiting, or
 // in-review) ticket uncapped, plus at most doneLimit of the most recently
@@ -1528,10 +1530,11 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 	}
 
 	where, args := ticketWhere(filter)
+	open := s.boardOpen()
 	openArgs := append([]any{stamp(s.now().Add(-boardFailedOpenFor))}, args...)
 	var page TicketPage
 	err := s.inTxReadOnly(ctx, func(tx querier) error {
-		activeRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE (`+boardOpen+`) AND (`+where+`) ORDER BY created_at ASC, id ASC`, openArgs...)
+		activeRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE (`+open+`) AND (`+where+`) ORDER BY created_at ASC, id ASC`, openArgs...)
 		if err != nil {
 			return err
 		}
@@ -1542,12 +1545,12 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 		}
 
 		var doneTotal int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE NOT (`+boardOpen+`) AND (`+where+`)`, openArgs...).Scan(&doneTotal); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE NOT (`+open+`) AND (`+where+`)`, openArgs...).Scan(&doneTotal); err != nil {
 			return err
 		}
 
 		doneArgs := append(append([]any{}, openArgs...), doneLimit)
-		doneRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE NOT (`+boardOpen+`) AND (`+where+`) ORDER BY updated_at DESC, id DESC LIMIT ?`, doneArgs...)
+		doneRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE NOT (`+open+`) AND (`+where+`) ORDER BY updated_at DESC, id DESC LIMIT ?`, doneArgs...)
 		if err != nil {
 			return err
 		}
@@ -2128,22 +2131,32 @@ var ErrNotFailed = errors.New("only a failed job can ask a person")
 // which puts it in the board's Needs you. The mark lives in the doctor's note,
 // so the note on a later failure replaces it.
 func (s *Store) AskPerson(ctx context.Context, ticketID, question string) error {
-	mark, err := json.Marshal(map[string]any{"needs_you": true, "for_person": question})
-	if err != nil {
-		return err
-	}
-	result, err := s.q().ExecContext(ctx, `UPDATE tickets SET doctor=(COALESCE(NULLIF(doctor, ''), '{}')::jsonb || CAST(? AS jsonb))::text WHERE id=? AND state=?`,
-		string(mark), ticketID, StateFailed)
-	if err != nil {
-		return err
-	}
-	if n, _ := result.RowsAffected(); n == 0 {
-		if _, err := s.Ticket(ctx, ticketID); err != nil {
+	return s.inTx(ctx, func(tx querier) error {
+		ticket, err := s.loadTicketForUpdate(ctx, tx, ticketID)
+		if err != nil {
 			return err
 		}
-		return ErrNotFailed
-	}
-	return nil
+		if ticket.State != StateFailed {
+			return ErrNotFailed
+		}
+		note := map[string]json.RawMessage{}
+		if len(ticket.Doctor) > 0 {
+			if err := json.Unmarshal(ticket.Doctor, &note); err != nil || note == nil {
+				note = map[string]json.RawMessage{} // Not a note: the question stands alone.
+			}
+		}
+		asked, err := json.Marshal(question)
+		if err != nil {
+			return err
+		}
+		note["needs_you"], note["for_person"] = json.RawMessage("true"), asked
+		doctor, err := json.Marshal(note)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tickets SET doctor=? WHERE id=?`, string(doctor), ticketID)
+		return err
+	})
 }
 
 // freeDoctorRetrySignatures start the signatures of failures that are not the
