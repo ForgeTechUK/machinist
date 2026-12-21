@@ -377,6 +377,17 @@ export function sourceLink(ticket) {
   return /^https?:\/\//i.test(link) ? link : "";
 }
 
+// issueRef is the number of the issue a job was made from, such as "#3911" or
+// Linear's "ENG-158". Jobs from a tracker often carry it only in their link.
+// A job with no issue, such as a scheduled one, has none.
+export function issueRef(ticket) {
+  if (ticket?.issue_number) return `#${ticket.issue_number}`;
+  const link = sourceLink(ticket);
+  const github = link.match(/^https?:\/\/github\.com\/[^/]+\/[^/]+\/issues\/(\d+)(?:[/?#]|$)/i);
+  if (github) return `#${github[1]}`;
+  return link.match(/^https?:\/\/linear\.app\/[^/]+\/issue\/([A-Z][A-Z0-9]*-\d+)(?:[/?#]|$)/i)?.[1].toUpperCase() || "";
+}
+
 // sourceLinkText names where a job's original lives, for its link: "Open in
 // Linear", "Open in GitHub", or the site's own name.
 const siteNames = { "linear.app": "Linear", "github.com": "GitHub", "atlassian.net": "Jira", "slack.com": "Slack" };

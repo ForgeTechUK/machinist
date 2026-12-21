@@ -8,9 +8,9 @@ import { HarnessMark } from "./harness-mark.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
-  backlogLink, backlogOf, capMeter, lastDispatch, queueLabel, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
+  backlogLink, backlogOf, capMeter, lastDispatch, queueLabel, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, issueRef, jobState, listPageSize,
   mergeGateRisk, newestFirst, orderSources, paginationOf, personAsk, queueAsk, quickCounts, quickFilters, runningJobs,
-  showsBacklog, sourceLabel, sourcesOf, ticketsPath,
+  showsBacklog, sourceLabel, sourceLink, sourcesOf, ticketsPath,
 } from "./jobs.js";
 import { Approve, useMergeQueue } from "./approve-ok.jsx";
 import { PRChip } from "./pr-chip.jsx";
@@ -41,9 +41,21 @@ function savedView() {
   } catch { return "board"; }
 }
 
+// CardRepo is a card's repository and, when it has one, its issue's number.
+// Only the repository's name is cut short, so the number always shows.
+function CardRepo({ source, repo, number, href }) {
+  return <span className="board-card-repo">
+    <Source source={source} compact />
+    <span className="board-card-repo-name">{repo}</span>
+    {number && (href
+      ? <a className="board-card-ref" href={href} target="_blank" rel="noreferrer" title={`Open ${number}`}>{number}</a>
+      : <span className="board-card-ref">{number}</span>)}
+  </span>;
+}
+
 function JobRow({ ticket, running }) {
   return <tr>
-    <td className="job-title"><a href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a></td>
+    <td className="job-title">{issueRef(ticket) && <span className="job-ref">{issueRef(ticket)}</span>}<a href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a></td>
     <td className="job-detail job-source"><Source source={ticket.source} /></td>
     <td className="job-detail">{ticket.repo}</td>
     <td className="job-detail job-preset">{ticket.pipeline || ticket.preset || ticket.agent}</td>
@@ -107,7 +119,7 @@ function JobCard({ ticket, state, showState, progress, now, ask, onApproved, onS
   const hasFooter = showState || isGate || hasPipeline || Boolean(ticket.pr_number) || Boolean(mergeGateRisk(ticket)) || Boolean(queueLabel(ticket));
   return <li className="board-card" data-state={state}>
     <div className="board-card-top">
-      <span className="board-card-repo"><Source source={ticket.source} compact /><span>{ticket.repo}</span></span>
+      <CardRepo source={ticket.source} repo={ticket.repo} number={issueRef(ticket)} href={sourceLink(ticket)} />
       <time dateTime={ticket.updated_at}>{relativeTime(ticket.updated_at)}</time>
     </div>
     <a className="board-card-title" href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a>
@@ -142,7 +154,7 @@ function IssueCard({ item, blocked, human, canRun, onDoNext, pending }) {
   const first = !blocked && item.priority && item.next;
   return <li className="board-card issue-card" data-state={human ? "human" : blocked ? "blocked" : "backlog"} data-next={item.next || undefined}>
     <div className="board-card-top">
-      <span className="board-card-repo"><Source source="github" compact /><span>{item.repo} #{item.number}</span></span>
+      <CardRepo source="github" repo={item.repo} number={`#${item.number}`} href={href} />
       {!blocked && item.next && <span className="next-up-pill">NEXT UP</span>}
       {blocked && (human ? <UserRound className="size-3 issue-lock" aria-label="Needs a human" /> : <Lock className="size-3 issue-lock" aria-label="Blocked" />)}
     </div>

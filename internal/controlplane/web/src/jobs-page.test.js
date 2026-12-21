@@ -232,6 +232,7 @@ test("Board cards and List rows show Low, Medium, and High merge-gate risk badge
     {
       ...makeTicket(4, { state: "working", source: "web", minutesAgo: 4 }),
       title: "Plain queued job",
+      source_url: "https://github.com/owner/repo/issues/3911",
     },
     {
       ...makeTicket(5, { state: "pr_ready", source: "api", minutesAgo: 5 }),
@@ -245,6 +246,11 @@ test("Board cards and List rows show Low, Medium, and High merge-gate risk badge
   await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true })));
 
   const cardByTitle = title => [...document.querySelectorAll(".board-card")].find(card => card.querySelector(".board-card-title")?.textContent === title);
+
+  const ref = cardByTitle("Plain queued job").querySelector(".board-card-ref");
+  assert.equal(ref.textContent, "#3911");
+  assert.equal(ref.href, "https://github.com/owner/repo/issues/3911");
+  assert.equal(cardByTitle("Auto-merged low risk").querySelector(".board-card-ref"), null, "a job with no issue shows no number");
 
   const lowCard = cardByTitle("Auto-merged low risk");
   assert.ok(lowCard.querySelector(".board-card-foot .pr-chip"), "PR chip stays in card footer");
@@ -279,11 +285,12 @@ test("Board cards and List rows show Low, Medium, and High merge-gate risk badge
   await act(async () => listButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
 
   assert.equal(document.querySelector("table.jobs thead th.job-risk")?.textContent, "Risk");
-  const rowByTitle = title => [...document.querySelectorAll("table.jobs tbody tr")].find(row => row.querySelector(".job-title")?.textContent === title);
+  const rowByTitle = title => [...document.querySelectorAll("table.jobs tbody tr")].find(row => row.querySelector(".job-title a")?.textContent === title);
 
   assert.equal(rowByTitle("Auto-merged low risk").querySelector('.job-risk .risk-badge[data-risk="low"]')?.textContent, "Low");
   assert.equal(rowByTitle("Held medium risk").querySelector('.job-risk .risk-badge[data-risk="medium"]')?.textContent, "Medium");
   assert.equal(rowByTitle("Held high risk").querySelector('.job-risk .risk-badge[data-risk="high"]')?.textContent, "High");
+  assert.equal(rowByTitle("Plain queued job").querySelector(".job-ref")?.textContent, "#3911");
   assert.equal(rowByTitle("Plain queued job").querySelector(".job-risk .risk-badge"), null);
   assert.equal(rowByTitle("Legacy PR without merge gate").querySelector(".job-risk .risk-badge"), null);
 });
@@ -331,7 +338,7 @@ test("Board places auto-merging PRs waiting on CI in Running with Waiting for CI
   // Switch to List view and confirm the Status column distinguishes Waiting for CI from Needs you.
   const listButton = [...document.querySelectorAll(".range button")].find(button => button.textContent.includes("List"));
   await act(async () => listButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
-  const rowByTitle = title => [...document.querySelectorAll("table.jobs tbody tr")].find(row => row.querySelector(".job-title")?.textContent === title);
+  const rowByTitle = title => [...document.querySelectorAll("table.jobs tbody tr")].find(row => row.querySelector(".job-title a")?.textContent === title);
   assert.match(rowByTitle("Approved PR waiting on CI").querySelector(".pill.pill-info")?.textContent || "", /Waiting for CI/);
   assert.match(rowByTitle("Held PR needing review").querySelector(".pill.pill-warning")?.textContent || "", /Needs you/);
 });
@@ -390,7 +397,7 @@ test("Board places waiting gate jobs in Review with a Gate badge and includes th
   // Switch to List view and verify Waiting status pill renders cleanly.
   const listButton = [...document.querySelectorAll(".range button")].find(button => button.textContent.includes("List"));
   await act(async () => listButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
-  const rowByTitle = title => [...document.querySelectorAll("table.jobs tbody tr")].find(row => row.querySelector(".job-title")?.textContent === title);
+  const rowByTitle = title => [...document.querySelectorAll("table.jobs tbody tr")].find(row => row.querySelector(".job-title a")?.textContent === title);
   assert.match(rowByTitle("Approve production deploy").querySelector(".pill.pill-warning")?.textContent || "", /Waiting/);
 });
 

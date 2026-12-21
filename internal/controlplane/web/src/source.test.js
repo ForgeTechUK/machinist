@@ -74,7 +74,7 @@ test("filtering the jobs list by source or state shows only those jobs", { timeo
   const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
   const fromWeb = { ...fromCurl, id: "t_web", title: "Tidy the README", source: "web", state: "failed", pr_number: 0 };
   await act(async () => root.render(React.createElement(JobsPage, { tickets: [fromLinear, fromCurl, fromWeb], runners: [], loaded: true })));
-  const titles = () => [...document.querySelectorAll(".jobs tbody .job-title")].map(cell => cell.textContent).sort();
+  const titles = () => [...document.querySelectorAll(".jobs tbody .job-title a")].map(cell => cell.textContent).sort();
   assert.deepEqual(titles(), ["Bump the deps", "Fix the toasts", "Tidy the README"]);
 
   const select = document.querySelector('select[aria-label="Source"]');

@@ -95,7 +95,7 @@ func TestRerunFromStepHTTP(t *testing.T) {
 	}
 
 	// Valid from_step="review" succeeds and queues a resumed run carrying the checkpoint.
-	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, map[string]string{"from_step": "review"})
+	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, map[string]string{"from_step": "review", "note": "Use the agent-tables guest."})
 	if resp.StatusCode != http.StatusOK || decodeTicket(t, body).State != tickets.StateWorking {
 		t.Fatalf("rerun from_step status = %d: %s", resp.StatusCode, body)
 	}
@@ -105,6 +105,9 @@ func TestRerunFromStepHTTP(t *testing.T) {
 	run2, err := f.server.engine.Assign(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false)
 	if err != nil || run2 == nil {
 		t.Fatalf("run2 = %+v, err = %v", run2, err)
+	}
+	if !strings.Contains(run2.Prompt, "Use the agent-tables guest.") {
+		t.Fatalf("prompt = %q, want the rerun's note", run2.Prompt)
 	}
 	if run2.ResumeFromStep != "review" || run2.Checkpoint == nil || string(run2.Checkpoint.Patch) != "patch-data" {
 		t.Fatalf("run2 = %+v", run2)
