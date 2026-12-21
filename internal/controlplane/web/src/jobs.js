@@ -52,14 +52,15 @@ export function creditGateStep(ticket) {
 // back. A pr_ready job waiting on CI checks to auto-merge shows as
 // waiting_for_ci. One whose pull request carries merge-queue labels shows where
 // those put it: sent_back or in_merge_queue (Waiting to merge). Only one held
-// for a person shows as needs_you rather than green done.
-export function jobState(ticket, running = false) {
+// for a person shows as needs_you rather than green done. The merge queue's
+// view, when given, counts an ok the queue holds (see queueOk).
+export function jobState(ticket, running = false, queue = null) {
   switch (ticket?.state) {
     case "working": return running ? "running" : "queued";
     case "waiting": return creditGateStep(ticket) ? "waiting_for_credit" : "waiting";
     case "pr_ready": {
       if (isWaitingForCI(ticket)) return "waiting_for_ci";
-      const column = prColumn(ticket);
+      const column = prColumn(ticket, queue);
       return column === "merge_queue" ? "in_merge_queue" : column;
     }
     case "done": return "done";
@@ -166,11 +167,13 @@ export function isSentBack(ticket) {
 // label answers holds nothing. A pull request outside the merge queue, such as
 // a factory fix or retro, waits to merge too, since the scheduled review merges
 // or closes those, unless Machinist's own merge gate held it for a person.
-export function prColumn(ticket) {
+// An ok the merge queue holds for the head answers a needs- label too, since
+// an ok given through the queue (the board's Approve) adds no label.
+export function prColumn(ticket, queue = null) {
   if (!ticket?.pr_number) return "needs_you";
   const labels = labelsOf(ticket);
   if (labels.some(name => sentBackLabels.includes(name))) return "sent_back";
-  if (unansweredAsk(labels)) return "needs_you";
+  if (unansweredAsk(labels) && !queueOk(ticket, queue)) return "needs_you";
   if (!labels.some(name => name.startsWith("queue:")) && shippingHold(ticket)) return "needs_you";
   return "merge_queue";
 }
@@ -187,12 +190,30 @@ export function queueLabel(ticket) {
 // commit (the ok is given at exactly that commit) and what it needs a person
 // for. It is null when the queue isn't asking, or the pull request isn't in it.
 export function queueAsk(ticket, queue) {
-  if (!ticket?.pr_number || isSentBack(ticket) || prColumn(ticket) !== "needs_you") return null;
-  const prs = queue && typeof queue === "object" ? [...(Array.isArray(queue.next) ? queue.next : []), ...(Array.isArray(queue.held) ? queue.held : [])] : [];
-  const pr = prs.find(one => Number(one?.n) === Number(ticket.pr_number));
+  if (!ticket?.pr_number || isSentBack(ticket) || prColumn(ticket, queue) !== "needs_you") return null;
+  const pr = queueEntry(ticket, queue);
   const asks = Array.isArray(pr?.needs_ok) ? pr.needs_ok.filter(one => typeof one === "string" && one.trim()) : [];
   if (!asks.length || typeof pr.head !== "string" || !/^[0-9a-f]{40}$/.test(pr.head)) return null;
   return { n: Number(pr.n), head: pr.head, asks };
+}
+
+// queueEntry is the merge queue's entry for the job's pull request, from any
+// of its lists, or null.
+function queueEntry(ticket, queue) {
+  if (!ticket?.pr_number || !queue || typeof queue !== "object") return null;
+  for (const list of ["next", "held", "waiting", "queue"]) {
+    const found = (Array.isArray(queue[list]) ? queue[list] : []).find(one => Number(one?.n) === Number(ticket.pr_number));
+    if (found) return found;
+  }
+  return null;
+}
+
+// queueOk reports whether the merge queue holds an ok for the pull request's
+// head and asks nothing more of anyone.
+export function queueOk(ticket, queue) {
+  const pr = queueEntry(ticket, queue);
+  if (!pr || (Array.isArray(pr.needs_ok) && pr.needs_ok.some(one => typeof one === "string" && one.trim()))) return false;
+  return Boolean(pr.approval && typeof pr.approval === "object" && pr.approval.sha && pr.approval.sha === pr.head);
 }
 
 // capMeter reads dispatch's count of jobs in flight: how many are live
@@ -210,10 +231,10 @@ export function capMeter(backlogs = []) {
 // Done hides what ended more than doneHideAfter ago, unless asked to show it.
 export const doneHideAfter = 48 * 60 * 60 * 1000;
 
-export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDoneLimit, now = Date.now(), showHidden = false } = {}) {
+export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDoneLimit, now = Date.now(), showHidden = false, queue = null } = {}) {
   const columns = Object.fromEntries(boardColumns.map(column => [column.key, []]));
   for (const ticket of tickets) {
-    const state = jobState(ticket, running.has(ticket.id));
+    const state = jobState(ticket, running.has(ticket.id), queue);
     const bucket = isSentBack(ticket) && state !== "done" && state !== "cancelled"
       ? "sent_back"
       : state === "waiting_for_ci"
@@ -223,9 +244,9 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
       : state === "waiting"
         // A gate with a pull request (waiting on the merge queue's batch,
         // say) goes where its labels put it; one without needs a person.
-        ? (ticket.pr_number ? prColumn(ticket) : "needs_you")
+        ? (ticket.pr_number ? prColumn(ticket, queue) : "needs_you")
         : state === "needs_you" || state === "sent_back" || state === "in_merge_queue"
-        ? prColumn(ticket)
+        ? prColumn(ticket, queue)
         : state === "queued" || state === "running"
           ? state
           : "done";

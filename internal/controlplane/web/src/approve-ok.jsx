@@ -3,9 +3,10 @@ import { Check, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, SignedOutError } from "./api.js";
 
-// useMergeQueue reads the merge queue's view while the board shows a pull
-// request held for someone's ok, so those cards can offer it. Without a merge
-// queue service, or for a viewer, it stays null and no card offers anything.
+// useMergeQueue reads the merge queue's view while a page shows a pull
+// request held for someone's ok: the board places a card by the ok the queue
+// holds, and a card can offer the ok. Without a merge queue service it stays
+// null, and the labels alone decide.
 export function useMergeQueue(enabled) {
   const [queue, setQueue] = useState(null);
   const [nonce, setNonce] = useState(0);
