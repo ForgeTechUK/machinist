@@ -165,13 +165,13 @@ function IssueCard({ item, blocked, human, canRun, onDoNext, pending }) {
 function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, backlogs, canRun, canApprove, onSignedOut, onDoNext, pendingNext, showHidden, onShowHidden }) {
   const ticking = useNow(running.size > 0);
   const now = Math.max(ticking, Date.now());
-  const board = boardOf(tickets, running, { doneLimit: boardDoneLimit, now, showHidden });
+  const [queue, reloadQueue] = useMergeQueue(tickets.some(ticket => ticket.pr_number && /(^|,)needs-/.test(Array.isArray(ticket.pr_labels) ? ticket.pr_labels.join(",") : "")));
+  const board = boardOf(tickets, running, { doneLimit: boardDoneLimit, now, showHidden, queue });
   const totalDone = typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length + board.doneHidden) : board.doneTotal;
   const cappedDone = totalDone > board.done.length + (showHidden ? 0 : board.doneHidden);
   const issues = backlog || { queued: [], blocked: [], human: [] };
   const issueKey = item => `${item.repo}#${item.number}`;
   const meter = capMeter(backlogs);
-  const [queue, reloadQueue] = useMergeQueue(canApprove && board.needs_you.some(job => job.ticket.pr_number));
   return <div className="board-wrap">
     {meter && <p className="cap-meter" role="status">
       <strong>{meter.live} live / {meter.cap}</strong>

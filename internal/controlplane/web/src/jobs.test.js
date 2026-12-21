@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardColumns, isSentBack, queueAsk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { boardColumns, isSentBack, queueAsk, queueOk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -451,4 +451,21 @@ test("queueAsk offers an ok only for a pull request the merge queue holds for on
   assert.equal(queueAsk(job(5, ["queue:done", "needs-martyn", "queue:failed"]), queue), null, "sent back is fixed first");
   assert.equal(queueAsk(job(5, ["queue:done", "needs-martyn"]), null), null);
   assert.equal(queueAsk(job(8, ["queue:done", "needs-martyn"]), queue), null);
+});
+
+test("an ok the merge queue holds moves a pull request to Waiting to merge, though it adds no label", () => {
+  const head = "b".repeat(40);
+  const job = n => ({ id: `t_${n}`, state: "waiting", gate: { step: "queue-2" }, pr_number: n, pr_state: "open", pr_labels: ["queue:done", "needs-martyn"], updated_at: "2026-12-21T21:00:00Z" });
+  const queue = {
+    next: [{ n: 4534, head, approval: { sha: head, by: "martyn" } }],
+    held: [{ n: 4510, head, needs_ok: ["a decision"] }, { n: 4527, head, approval: { sha: "c".repeat(40) } }],
+  };
+  assert.equal(queueOk(job(4534), queue), true);
+  assert.equal(queueOk(job(4510), queue), false, "still asked");
+  assert.equal(queueOk(job(4527), queue), false, "an ok for an older head doesn't count");
+  assert.equal(queueOk(job(4534), null), false);
+  const board = boardOf([job(4534), job(4510), job(4527)], new Set(), { queue });
+  assert.deepEqual(board.merge_queue.map(one => one.ticket.id), ["t_4534"]);
+  assert.deepEqual(board.needs_you.map(one => one.ticket.id).sort(), ["t_4510", "t_4527"]);
+  assert.equal(queueAsk(job(4534), queue), null, "nothing left to approve");
 });
