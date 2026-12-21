@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/owainlewis/machinist/internal/config"
@@ -56,6 +57,10 @@ type Server struct {
 	schedule *sources.Schedule
 	version  string
 	log      io.Writer
+	// paused, when set, is why runners are given no new runs (a person
+	// draining the fleet for a deploy). Runs already going carry on. It lives
+	// in memory: a control plane restart lifts it.
+	paused atomic.Pointer[string]
 	// backlog is the latest work waiting to become jobs, per repository.
 	backlog *backlogs
 	// reports rebuilds server.reports on their timers.
@@ -627,6 +632,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /machinist/jobs/{id}/deny", s.requireScope(tickets.ScopeRun, s.denyJob))
 	mux.HandleFunc("POST /machinist/jobs/{id}/resume", s.requireScope(tickets.ScopeRun, s.resumeJob))
 	mux.HandleFunc("POST /api/v1/runners/poll", s.requireRunner(s.poll))
+	mux.HandleFunc("PUT /api/v1/fleet/pause", s.requireToken(s.pauseFleet))
+	mux.HandleFunc("DELETE /api/v1/fleet/pause", s.requireToken(s.resumeFleet))
 	mux.HandleFunc("GET /api/v1/runners", s.requireScope(tickets.ScopeRead, s.listRunners))
 	mux.HandleFunc("DELETE /api/v1/runners/{name}", s.requireToken(s.removeRunner))
 	mux.HandleFunc("POST /api/v1/runs/{id}/heartbeat", s.requireRunner(s.heartbeat))
