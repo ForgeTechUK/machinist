@@ -469,3 +469,25 @@ test("an ok the merge queue holds moves a pull request to Waiting to merge, thou
   assert.deepEqual(board.needs_you.map(one => one.ticket.id).sort(), ["t_4510", "t_4527"]);
   assert.equal(queueAsk(job(4534), queue), null, "nothing left to approve");
 });
+
+test("a failed job goes where its remaining work is, and to Done only with none left", () => {
+  const job = (id, extra) => ({ id, state: "failed", updated_at: "2026-12-21T21:00:00Z", ...extra });
+  const asks = { doctor: { what: "x", needs_you: true, action: { kind: "ask", question: "Which?" } } };
+  const marked = { doctor: { ...asks.doctor, for_person: "Which guest?" } };
+  const board = boardOf([
+    job("asks", asks),
+    job("marked", marked),
+    job("marked_sent_back", { ...marked, pr_number: 1, pr_state: "open", pr_labels: ["queue:failed"] }),
+    job("open", { pr_number: 2, pr_state: "open", pr_labels: [], doctor: { what: "x", needs_you: false } }),
+    job("held", { pr_number: 3, pr_state: "open", pr_labels: ["queue:done", "queue:hold"] }),
+    job("requeued", { ...marked, pr_number: 4, pr_state: "open", pr_labels: ["queue:done", "needs-martyn", "martyn-ok"] }),
+    job("merged", { ...marked, pr_number: 5, pr_state: "merged" }),
+    job("nothing"),
+  ], new Set(), { now: Date.parse("2026-12-21T22:00:00Z") });
+  const ids = column => board[column].map(one => one.ticket.id).sort();
+  assert.deepEqual(ids("needs_you"), ["marked", "marked_sent_back"]);
+  assert.deepEqual(ids("sent_back"), ["asks", "held", "open"], "a question nobody has gone through is the sweep's first");
+  assert.deepEqual(ids("merge_queue"), ["requeued"], "back in the queue, so its old question holds nothing");
+  assert.deepEqual(ids("done"), ["merged", "nothing"]);
+  assert.equal(whyNeedsYou(job("marked", marked)).ask, "Which guest?", "the job page asks the marked question");
+});

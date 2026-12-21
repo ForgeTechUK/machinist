@@ -178,6 +178,27 @@ export function prColumn(ticket, queue = null) {
   return "merge_queue";
 }
 
+// failedColumn says where a failed job goes. One whose pull request the merge
+// queue still has, and hasn't sent back, stands where the pull request does:
+// what the job failed on no longer holds it up. One marked for a person
+// (ask-person) needs you. One with an open pull request, or a question the
+// doctor asked that nobody has gone through yet, is sent back: the factory's
+// sweep answers it and reruns it, or marks it for a person. One with nothing
+// left to do is done.
+export function failedColumn(ticket, queue = null) {
+  if (ticket.pr_state === "merged" || ticket.pr_state === "closed") return "done";
+  const labels = labelsOf(ticket);
+  if (ticket.pr_number && labels.includes("queue:done") && !labels.includes("queue:hold") && !isSentBack(ticket)) return prColumn(ticket, queue);
+  if (personAsk(ticket)) return "needs_you";
+  return ticket.pr_number || ticket.doctor?.needs_you === true ? "sent_back" : "done";
+}
+
+// personAsk is the question a failed job was marked with for a person, or "".
+export function personAsk(ticket) {
+  const ask = ticket?.state === "failed" ? ticket.doctor?.for_person : "";
+  return typeof ask === "string" ? ask.trim() : "";
+}
+
 // queueLabel is the pull request's merge-queue label that placed its card: why
 // it was sent back, whose ok it waits for, or where it sits in the queue.
 export function queueLabel(ticket) {
@@ -235,7 +256,9 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   const columns = Object.fromEntries(boardColumns.map(column => [column.key, []]));
   for (const ticket of tickets) {
     const state = jobState(ticket, running.has(ticket.id), queue);
-    const bucket = isSentBack(ticket) && state !== "done" && state !== "cancelled"
+    const bucket = state === "failed"
+      ? failedColumn(ticket, queue)
+      : isSentBack(ticket) && state !== "done" && state !== "cancelled"
       ? "sent_back"
       : state === "waiting_for_ci"
       ? "running"
@@ -567,7 +590,7 @@ export function whyNeedsYou(ticket, queue = null) {
       needsYou: doctor.needs_you === true,
       why: text(doctor.why) || text(action.why),
       action: doctorActions[action.kind] || text(action.kind),
-      ask: text(action.question),
+      ask: text(doctor.for_person) || text(action.question),
       outcome: text(doctor.outcome),
       model: text(doctor.model),
       fallback: doctor.fallback === true,

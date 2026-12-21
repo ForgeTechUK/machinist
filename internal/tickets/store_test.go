@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1872,5 +1873,95 @@ func TestClaimRunGivesARankedRunFirstAndOldestFirstWithinARank(t *testing.T) {
 	}
 	if want := []string{fix.ID, laterFix.ID, build.ID, laterBuild.ID}; !slices.Equal(order, want) {
 		t.Fatalf("claimed %v, want %v", order, want)
+	}
+}
+
+// A failed job with work left in it, a question for a person or an open pull
+// request, stays on the board however many jobs ended after it. One whose
+// pull request merged, or that failed weeks ago, is an ended job like any other.
+func TestListBoardTicketsKeepsFailedJobsWithWorkLeft(t *testing.T) {
+	store := openStore(t)
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { at = at.Add(time.Minute); return at }
+	failed := func(name, doctor, prState string) string {
+		ticket := createTicket(t, store, "api:"+name)
+		if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetDoctor(t.Context(), ticket.ID, json.RawMessage(doctor)); err != nil {
+			t.Fatal(err)
+		}
+		if prState != "" {
+			if _, err := store.q().ExecContext(t.Context(), `UPDATE tickets SET pr_number=7,pr_state=? WHERE id=?`, prState, ticket.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return ticket.ID
+	}
+	const asks, asksNothing = `{"what":"x", "needs_you": true}`, `{"what":"x","needs_you":false}`
+	failed("weeks-ago", asks, "")
+	marked := failed("marked-weeks-ago", "", "")
+	if err := store.AskPerson(t.Context(), marked, "Which guest?"); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(20 * 24 * time.Hour)
+	want := map[string]bool{marked: true, failed("asks", asks, ""): true, failed("open", asksNothing, PROpen): true}
+	failed("merged", asks, PRMerged)
+	failed("no-question", asksNothing, "")
+	failed("no-doctor", "", "")
+	ended := createTicket(t, store, "api:ended")
+	if _, _, err := store.Apply(t.Context(), ended.ID, StateWorking, Transition{State: StateDone}); err != nil {
+		t.Fatal(err)
+	}
+	want[ended.ID] = true
+
+	page, err := store.ListBoardTickets(t.Context(), TicketFilter{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, ticket := range page.Tickets {
+		got[ticket.ID] = true
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("board = %v, want the three failed jobs with work left and the newest ended one %v", got, want)
+	}
+	if *page.DoneTotal != 5 || page.Total != 8 {
+		t.Fatalf("done total = %d, total = %d, want 5 and 8", *page.DoneTotal, page.Total)
+	}
+}
+
+func TestAskPersonMarksOnlyAFailedJobAndKeepsTheDoctorsNote(t *testing.T) {
+	store := openStore(t)
+	ticket := createTicket(t, store, "api:ask")
+	if err := store.AskPerson(t.Context(), ticket.ID, "Which?"); !errors.Is(err, ErrNotFailed) {
+		t.Fatalf("a working job: err = %v, want ErrNotFailed", err)
+	}
+	if err := store.AskPerson(t.Context(), "t_none", "Which?"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no such job: err = %v, want ErrNotFound", err)
+	}
+	if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetDoctor(t.Context(), ticket.ID, json.RawMessage(`{"what":"red stopped","needs_you":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AskPerson(t.Context(), ticket.ID, "Which?"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Ticket(t.Context(), ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note struct {
+		What      string `json:"what"`
+		NeedsYou  bool   `json:"needs_you"`
+		ForPerson string `json:"for_person"`
+	}
+	if err := json.Unmarshal(got.Doctor, &note); err != nil {
+		t.Fatal(err)
+	}
+	if note.What != "red stopped" || !note.NeedsYou || note.ForPerson != "Which?" {
+		t.Fatalf("note = %s", got.Doctor)
 	}
 }
