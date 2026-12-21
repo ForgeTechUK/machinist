@@ -210,10 +210,12 @@ const ParkAfter = 10 * time.Minute
 const CreditExitCode = 75
 
 // creditWait is the phrase a parked step's error carries, followed by an
-// RFC 3339 time. The control plane reads it with CreditWaitUntil.
+// RFC 3339 time. The control plane reads it with CreditWaitUntil. The time may
+// have a fraction of a second: a script that ran the agent writes the line
+// again from the agent's result file.
 const creditWait = "out of model credit until "
 
-var creditWaitLine = regexp.MustCompile(regexp.QuoteMeta(creditWait) + `(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
+var creditWaitLine = regexp.MustCompile(regexp.QuoteMeta(creditWait) + `(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)`)
 
 // SeatWaitError is the error of a step that parked because every seat its
 // agent may take stayed in use (ErrSeatsFull). It carries the credit-wait

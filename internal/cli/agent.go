@@ -74,7 +74,7 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 		// hold the runner, and let the control plane resume this step.
 		if back, out := agent.CreditBack(seatDir); out && back.Sub(time.Now()) > harness.ParkAfter {
 			line := harness.CreditWaitError(agent.Name, back, harness.OutNow(seatDir))
-			result.Until = back.UTC()
+			result.Until = back.UTC().Truncate(time.Second)
 			fmt.Fprintf(options.stdout, "%s%s; parking the job until then\n", harness.ActionPrefix, line)
 			return &runner.OutcomeError{State: runner.State(line), ExitCode: harness.CreditExitCode}
 		}
@@ -85,7 +85,7 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 				harness.ActionPrefix, harness.OutLine(harness.OutNow(seatDir)), until.Local().Format("15:04"))
 		})
 		if errors.Is(err, harness.ErrSeatsFull) {
-			back := time.Now().Add(harness.SeatRetry)
+			back := time.Now().Add(harness.SeatRetry).Truncate(time.Second)
 			line := harness.SeatWaitError(agent.Name, back)
 			result.Until = back.UTC()
 			fmt.Fprintf(options.stdout, "%s%s; parking the job until then\n", harness.ActionPrefix, line)

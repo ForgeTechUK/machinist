@@ -115,6 +115,11 @@ func TestChooseGivesUpOnAFullSeatPoolSoTheStepCanPark(t *testing.T) {
 	if until, ok := CreditWaitUntil(line); !ok || !until.Equal(time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)) {
 		t.Fatalf("the control plane can't read the seat wait %q", line)
 	}
+	// A runner's older build put fractions of a second in the time, and the
+	// job failed rather than waited (21 Dec: nine jobs in half an hour).
+	if _, ok := CreditWaitUntil("machinist: agent red is out of model credit until 2026-12-21T23:45:32.123456789Z"); !ok {
+		t.Fatal("a wait whose time has a fraction of a second reads as a failure")
+	}
 }
 
 func TestMistralHasSeatsOfItsOwnAndWaitersGetThemInOrder(t *testing.T) {
