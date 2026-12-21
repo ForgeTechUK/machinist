@@ -1241,12 +1241,17 @@ type presetStepView struct {
 type stepView struct {
 	Name   string           `json:"name"`
 	Agents []protocol.Agent `json:"agents"`
+	// NoApprove marks a gate that takes no person's Approve (approve: false):
+	// it resumes on its resume_on labels or the resume call, such as a merge
+	// queue gate, so the job page offers no Approve for it.
+	NoApprove bool `json:"no_approve,omitempty"`
 }
 
 func stepViews(loaded *factory.Factory, preset factory.Preset) []stepView {
 	steps := make([]stepView, 0, len(preset.Steps))
 	for _, step := range preset.Steps {
-		steps = append(steps, stepView{Name: step.Name, Agents: loaded.StepAgents(preset.EffectiveStep(step))})
+		effective := preset.EffectiveStep(step)
+		steps = append(steps, stepView{Name: step.Name, Agents: loaded.StepAgents(effective), NoApprove: effective.Gate != nil && effective.Gate.NoApprove})
 	}
 	return steps
 }

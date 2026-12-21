@@ -97,6 +97,12 @@ func TestApproveIsRefusedAtAGateThatSaysApproveFalse(t *testing.T) {
 	f.useFactory(queueFactory())
 	waiting := pauseAt(t, f, "queue-approve", "queue")
 
+	// The job's detail says the gate takes no approval, so the page offers none.
+	detailResp, detailBody := f.call(t, http.MethodGet, "/api/v1/tickets/"+waiting.ID, f.token, nil)
+	if detailResp.StatusCode != http.StatusOK || !strings.Contains(string(detailBody), `"no_approve":true`) {
+		t.Fatalf("detail = %d: %s, want the queue step marked no_approve", detailResp.StatusCode, detailBody)
+	}
+
 	for _, path := range []string{
 		"/api/v1/tickets/" + waiting.ID + "/approve",
 		"/machinist/jobs/" + waiting.ID + "/approve",

@@ -5,8 +5,9 @@ import { api, SignedOutError } from "./api.js";
 import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
 import { State, relativeTime, useNow } from "./display.jsx";
-import { creditGateStep, whyNeedsYou, failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
+import { creditGateStep, queueAsk, whyNeedsYou, failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
+import { Approve, useMergeQueue } from "./approve-ok.jsx";
 import { jobHref } from "./routes.js";
 import { Source } from "./source-mark.jsx";
 import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, outputLines, pipeline, pollEvents, runSpend, spend, spendTitle, stepTime, steps, stitchExecution } from "./step-log.js";
@@ -592,8 +593,12 @@ export function formatCountdown(value, now = Date.now()) {
 }
 
 // GatePanel shows a waiting job's approval gate, its details in a safe
-// scrollable <pre> block, wait/timeout timing, and Approve/Deny controls.
-function GatePanel({ ticket, canRun, onDone, onSignedOut }) {
+// scrollable <pre> block, wait/timeout timing, and Approve/Deny controls. A
+// gate that takes no person's Approve (approve: false), such as a merge queue
+// gate, offers none: it resumes when the queue merges or sends back the pull
+// request. When the queue holds that pull request for an ok, the panel offers
+// the ok instead, at the commit shown.
+function GatePanel({ ticket, canRun, noApprove = false, ask = null, onDone, onSignedOut }) {
   const gate = ticket.gate || {};
   const now = useNow(Boolean(gate.waiting_since || gate.timeout_at));
   const [reason, setReason] = useState("");
@@ -638,6 +643,10 @@ function GatePanel({ ticket, canRun, onDone, onSignedOut }) {
     </div>
     {gate.message && <p className="prose gate-panel-message">{gate.message}</p>}
     {gate.details && <pre className="gate-details">{gate.details}</pre>}
+    {noApprove && <p className="prose">{ask
+      ? "This gate resumes when the merge queue merges or sends back the pull request. The queue is holding it for your ok."
+      : "This gate resumes by itself when the merge queue merges or sends back the pull request. Nothing here needs your approval."}</p>}
+    {noApprove && ask && <Approve ask={ask} onDone={onDone} onSignedOut={onSignedOut} />}
     {canRun && <div className="gate-panel-controls">
       <input
         type="text"
@@ -649,10 +658,10 @@ function GatePanel({ ticket, canRun, onDone, onSignedOut }) {
         disabled={Boolean(busy)}
       />
       <div className="gate-panel-buttons">
-        <Button type="button" variant="default" size="sm" onClick={() => decide("approve")} disabled={Boolean(busy)} aria-busy={busy === "approve" || undefined}>
+        {!noApprove && <Button type="button" variant="default" size="sm" onClick={() => decide("approve")} disabled={Boolean(busy)} aria-busy={busy === "approve" || undefined}>
           {busy === "approve" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <Check className="size-3.5" aria-hidden="true" />}
           {busy === "approve" ? (creditStep ? "Resuming" : "Approving") : (creditStep ? "Resume now" : "Approve")}
-        </Button>
+        </Button>}
         <Button type="button" variant="destructive" size="sm" onClick={() => decide("deny")} disabled={Boolean(busy)} aria-busy={busy === "deny" || undefined}>
           {busy === "deny" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <X className="size-3.5" aria-hidden="true" />}
           {busy === "deny" ? (creditStep ? "Cancelling" : "Denying") : (creditStep ? "Cancel job" : "Deny")}
@@ -792,6 +801,9 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
   const finished = isFinished(state);
   const canCancel = !finished || ["needs_you", "sent_back", "in_merge_queue"].includes(state);
   const pr = prLink(ticket);
+  const gateTakesNoApproval = state === "waiting" && presetSteps.some(step => step.name === ticket.gate?.step && step.no_approve);
+  const [queue, reloadQueue] = useMergeQueue(isAdmin && gateTakesNoApproval && Boolean(ticket.pr_number));
+  const ask = isAdmin && gateTakesNoApproval ? queueAsk(ticket, queue) : null;
   const original = sourceLink(ticket);
   const prompt = entries.find(entry => entry.kind === "request")?.body || "";
   const result = [...runs].reverse().find(run => run.report?.summary)?.report.summary || "";
@@ -845,7 +857,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       <div><dt>Created</dt><dd><time dateTime={ticket.created_at}>{relativeTime(ticket.created_at)}</time></dd></div>
     </dl>
     {waitingWarning && <p className="page-warning" role="status">{waitingWarning}</p>}
-    {(state === "waiting" || state === "waiting_for_credit") && <GatePanel key={`${ticket.id}:${ticket.gate?.step || ""}`} ticket={ticket} canRun={canRun} onDone={onChange} onSignedOut={onSignedOut} />}
+    {(state === "waiting" || state === "waiting_for_credit") && <GatePanel key={`${ticket.id}:${ticket.gate?.step || ""}`} ticket={ticket} canRun={canRun} noApprove={gateTakesNoApproval} ask={ask} onDone={() => { reloadQueue(); return onChange?.(); }} onSignedOut={onSignedOut} />}
     {failure && <section className="panel job-failure" aria-labelledby="job-failure">
       <h2 id="job-failure" className="label"><CircleAlert className="size-3.5" aria-hidden="true" />Why it failed</h2>
       <p className="prose"><Linked text={failure} /></p>

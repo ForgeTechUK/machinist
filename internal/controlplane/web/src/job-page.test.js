@@ -1342,3 +1342,58 @@ test("JobView displays Base branch only when base_branch is set", { timeout: 300
   const withBase = page({ ticket: { ...ticket, state: "done", base_branch: "release/1.2" }, runs: [] });
   assert.match(withBase, /<dt>Base branch<\/dt><dd><code>release\/1\.2<\/code><\/dd>/);
 });
+
+test("a merge queue gate offers no Approve, and offers the queue's ok when the pull request waits for it", { timeout: 30000 }, async context => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/#/jobs/t_1" });
+  const previous = new Map();
+  for (const name of ["window", "document", "navigator", "HTMLElement", "MouseEvent", "Event", "fetch", "IS_REACT_ACT_ENVIRONMENT"]) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    if (name in dom.window) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: dom.window[name] });
+  }
+  const head = "e0d8c4d3".padEnd(40, "0");
+  const calls = [];
+  let asks = ["a decision in symbolset_test.go"];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url, method: init.method || "GET", body: init.body });
+    if (url === "/api/v1/merge-queue") return { ok: true, status: 200, json: async () => ({ configured: true, view: { next: [], held: [{ n: 4543, head, needs_ok: asks }] } }) };
+    if (init.method === "POST") return { ok: true, status: 202, json: async () => ({ queued: true }) };
+    return { ok: true, status: 200, json: async () => ({ events: [], cursor: 0 }) };
+  };
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    dom.window.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  const { JobView } = await server.ssrLoadModule("/src/job-page.jsx");
+  const detail = {
+    ticket: { ...ticket, state: "waiting", pr_number: 4543, pr_state: "open", pr_labels: ["queue:done", "needs-martyn"], gate: { step: "queue-2", message: "Waiting for the merge queue", waiting_since: now } },
+    steps: [{ name: "implement", agents: [] }, { name: "queue-2", agents: [], no_approve: true }],
+    runs: [{ id: "run_1", status: "waiting", started_at: now, ended_at: now, stages: [{ name: "queue-2", kind: "gate", state: "waiting" }] }],
+  };
+  const buttons = () => [...document.querySelectorAll(".gate-panel button")].map(b => b.textContent.trim());
+  const click = label => act(async () => [...document.querySelectorAll(".gate-panel button")].find(b => b.textContent.trim() === label).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 40)));
+
+  await act(async () => root.render(React.createElement(JobView, { detail, role: "admin", onChange: () => {} })));
+  await settle();
+  assert.deepEqual(buttons(), ["Approve", "Deny"], "the queue's Approve and the gate's Deny, never the gate's Approve");
+  assert.ok(document.querySelector('.gate-panel button[aria-label="Approve #4543"]'), "the Approve is the merge queue's");
+  await click("Approve");
+  assert.match(document.querySelector(".gate-panel .board-card-ask").textContent, /symbolset_test\.go/);
+  await click("Ok at e0d8c4d3");
+  assert.deepEqual(calls.filter(call => call.method === "POST").map(call => [call.url, JSON.parse(call.body)]), [["/api/v1/merge-queue/4543/ok", { sha: head }]], "the ok goes to the merge queue, never the gate");
+
+  asks = [];
+  await act(async () => root.render(React.createElement(JobView, { detail: { ...detail, ticket: { ...detail.ticket, id: "t_2", pr_number: 4544 } }, role: "member", onChange: () => {} })));
+  await settle();
+  assert.ok(!buttons().includes("Approve"), "a member gets no ok, and the gate takes no Approve");
+  assert.match(document.querySelector(".gate-panel").textContent, /Nothing here needs your approval/);
+});
