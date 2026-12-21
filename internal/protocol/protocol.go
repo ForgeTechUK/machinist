@@ -50,6 +50,9 @@ type HeartbeatResponse struct {
 	// state the step saved, and its job resumes from the next step once the
 	// fleet takes work again.
 	Park bool `json:"park,omitempty"`
+	// Turbo says turbo mode is on: steps that start from now run on Sonnet
+	// where they would have run on pi.
+	Turbo bool `json:"turbo,omitempty"`
 }
 
 // Completion ends a run. Error says why a run has no report. Patch is the

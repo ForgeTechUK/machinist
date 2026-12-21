@@ -503,3 +503,55 @@ func TestPollRecordsLabelsAndSurfacesMissingRunsOnLabels(t *testing.T) {
 		t.Fatalf("claim = %d: %s", resp.StatusCode, body)
 	}
 }
+
+func TestTurboModeReachesARunnersNextStep(t *testing.T) {
+	f := newFixture(t)
+	turbo := func() (got tickets.Turbo) {
+		t.Helper()
+		response, body := f.call(t, http.MethodGet, "/api/v1/fleet/turbo", f.token, nil)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("get turbo = %d: %s", response.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if turbo().On {
+		t.Fatal("turbo mode starts on")
+	}
+	if response, body := f.call(t, http.MethodPut, "/api/v1/fleet/turbo", f.token, nil); response.StatusCode != http.StatusOK {
+		t.Fatalf("turn on = %d: %s", response.StatusCode, body)
+	}
+	if got := turbo(); !got.On || got.By == "" || got.At == nil {
+		t.Fatalf("turbo = %+v, want it on, with who and when", got)
+	}
+	// A run given out says so, and so does each heartbeat.
+	f.assign(t, "turbo")
+	if err := f.server.engine.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	response, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, protocol.PollRequest{Harnesses: []string{protocol.StepsHarness}, Slots: 1})
+	var run runner.RunRequest
+	if err := json.Unmarshal(body, &run); response.StatusCode != http.StatusOK || err != nil || !run.Turbo {
+		t.Fatalf("poll = %d %s, err = %v; want a run with turbo mode on", response.StatusCode, body, err)
+	}
+	beat := func() bool {
+		t.Helper()
+		var reply protocol.HeartbeatResponse
+		response, body := f.call(t, http.MethodPost, "/api/v1/runs/"+run.RunID+"/heartbeat", f.token, struct{}{})
+		if err := json.Unmarshal(body, &reply); response.StatusCode != http.StatusOK || err != nil {
+			t.Fatalf("heartbeat = %d: %s", response.StatusCode, body)
+		}
+		return reply.Turbo
+	}
+	if !beat() {
+		t.Fatal("the heartbeat does not say turbo mode is on")
+	}
+	if response, body := f.call(t, http.MethodDelete, "/api/v1/fleet/turbo", f.token, nil); response.StatusCode != http.StatusOK {
+		t.Fatalf("turn off = %d: %s", response.StatusCode, body)
+	}
+	if turbo().On || beat() {
+		t.Fatal("turbo mode stayed on")
+	}
+}

@@ -66,6 +66,8 @@ type Daemon struct {
 	// reduced is set while the runner takes work for config.Reduce.Slots
 	// only, so the log says so once each way.
 	reduced atomic.Bool
+	// turbo is whether the control plane last said turbo mode is on.
+	turbo atomic.Bool
 }
 
 type harnessProber interface {
@@ -308,6 +310,8 @@ func sleep(ctx context.Context, duration time.Duration) {
 // handle runs one request. Reporting outlives ctx, so a stopping runner still
 // tells the control plane what happened.
 func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
+	d.setTurbo(request.Turbo)
+	request.TurboNow = d.turbo.Load
 	runContext, stopRun := context.WithCancel(ctx)
 	defer stopRun()
 	leaseContext, stopLease := context.WithCancel(context.WithoutCancel(ctx))
@@ -391,6 +395,7 @@ func (d *Daemon) keepLease(ctx context.Context, runID string, stopRun context.Ca
 				stopRun()
 			} else if err == nil {
 				d.setPark(runID, beat.Park)
+				d.setTurbo(beat.Turbo)
 			}
 		}
 	}
@@ -531,6 +536,19 @@ func retryable(err error) bool {
 	}
 	var network *url.Error
 	return errors.As(err, &network)
+}
+
+// setTurbo keeps whether turbo mode is on, which every run's next step reads
+// as it starts.
+func (d *Daemon) setTurbo(on bool) {
+	if d.turbo.Swap(on) == on {
+		return
+	}
+	if on {
+		fmt.Fprintln(d.log, "machinist: turbo mode is on; steps that start now run on Sonnet in the place of pi")
+	} else {
+		fmt.Fprintln(d.log, "machinist: turbo mode is off")
+	}
 }
 
 // setPark asks the run to stop before its next step, or no longer, as the

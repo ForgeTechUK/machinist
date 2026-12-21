@@ -772,8 +772,30 @@ func (s *Server) askPerson(w http.ResponseWriter, r *http.Request, tokenName str
 		writeError(w, http.StatusBadRequest, errors.New("question is required"))
 		return
 	}
+	s.editAsk(w, r, tokenName, "job.asked_person", func(id string) error { return s.store.AskPerson(r.Context(), id, question) })
+}
+
+// settleAsk says what a failed job asked was settled outside the job, with
+// {"note": "..."} to say how, so it leaves the board's columns of work.
+func (s *Server) settleAsk(w http.ResponseWriter, r *http.Request, tokenName string) {
+	var request struct {
+		Note string `json:"note"`
+	}
+	if !decodeJSON(w, r, 8192, &request) {
+		return
+	}
+	note := strings.TrimSpace(request.Note)
+	if note == "" {
+		writeError(w, http.StatusBadRequest, errors.New("note is required: say how it was settled"))
+		return
+	}
+	s.editAsk(w, r, tokenName, "job.ask_settled", func(id string) error { return s.store.SettleAsk(r.Context(), id, note) })
+}
+
+// editAsk changes what a failed job asks, and records who did.
+func (s *Server) editAsk(w http.ResponseWriter, r *http.Request, tokenName, action string, edit func(id string) error) {
 	id := r.PathValue("id")
-	if err := s.store.AskPerson(r.Context(), id, question); err != nil {
+	if err := edit(id); err != nil {
 		if errors.Is(err, tickets.ErrNotFailed) {
 			writeError(w, http.StatusConflict, err)
 			return
@@ -782,7 +804,7 @@ func (s *Server) askPerson(w http.ResponseWriter, r *http.Request, tokenName str
 		return
 	}
 	actorID, actorName := s.actorInfo(r, tokenName)
-	s.audit(r, "job.asked_person", actorID, actorName, id, "succeeded")
+	s.audit(r, action, actorID, actorName, id, "succeeded")
 	w.WriteHeader(http.StatusNoContent)
 }
 

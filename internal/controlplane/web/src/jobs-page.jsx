@@ -16,6 +16,7 @@ import { Approve, useMergeQueue } from "./approve-ok.jsx";
 import { PRChip } from "./pr-chip.jsx";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
+import { Turbo } from "./turbo.jsx";
 import { Source } from "./source-mark.jsx";
 import { createStatusLoader } from "./status-loader.js";
 
@@ -578,6 +579,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
         {showRefreshing && <span className="page-refresh" role="status" aria-label="Refreshing Jobs" title="Refreshing"><RefreshCw className="size-3.5 state-working" aria-hidden="true" /></span>}
       </div>
       <div className="page-actions">
+        {!controlled && <Turbo canRun={canRun} onSignedOut={onSignedOut} />}
         <div className="range" role="group" aria-label="Show jobs as">
           <button type="button" aria-pressed={view === "board"} onClick={() => choose("board")}><Columns3 className="size-3.5" aria-hidden="true" />Board</button>
           <button type="button" aria-pressed={view === "list"} onClick={() => choose("list")}><List className="size-3.5" aria-hidden="true" />List</button>

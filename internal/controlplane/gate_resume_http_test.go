@@ -322,4 +322,11 @@ func TestAskPersonMarksAFailedJobForTheBoard(t *testing.T) {
 	if _, body := f.call(t, http.MethodGet, "/api/v1/tickets/"+waiting.ID, f.token, nil); !strings.Contains(string(body), `"for_person":`) {
 		t.Fatalf("detail = %s, want the question", body)
 	}
+	if resp, body := f.call(t, http.MethodDelete, path, f.token, map[string]string{"note": "The issue is closed."}); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("settle = %d: %s, want 204", resp.StatusCode, body)
+	}
+	page, err := f.store.ListBoardTickets(t.Context(), tickets.TicketFilter{}, 20)
+	if err != nil || page.DoneTotal == nil || *page.DoneTotal != 1 {
+		t.Fatalf("board = %+v, err = %v; want the settled job in Done", page, err)
+	}
 }
