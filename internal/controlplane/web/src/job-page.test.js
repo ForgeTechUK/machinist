@@ -99,7 +99,7 @@ test("pr_ready stands out as Needs you, shows Run again and Cancel, and active j
   assert.doesNotMatch(running, />Delete<\/button>/);
 
   const needsYouDetail = {
-    ticket: { ...ticket, state: "pr_ready", pr_number: 12, pr_state: "open", pr_state_at: now },
+    ticket: { ...ticket, state: "pr_ready", pr_number: 12, pr_state: "open", pr_state_at: now, shipping: '{"hold":"merge gate requires human review"}' },
     steps: [{ name: "merge-gate", agents: [] }, { name: "merge", agents: [] }],
     runs: [{
       id: "run_1",

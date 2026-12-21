@@ -358,6 +358,7 @@ test("Board places waiting gate jobs in Review with a Gate badge and includes th
       title: "Open PR needing review",
       pr_number: 301,
       pr_state: "open",
+      shipping: '{"hold":"merge gate requires human review"}',
     },
     {
       ...makeTicket(3, { state: "done", source: "api", minutesAgo: 3 }),
@@ -523,4 +524,48 @@ test("Board shows the GitHub backlog: Blocked with why, Queued with NEXT UP, and
   await act(async () => queued[1].querySelector(".do-next").click());
   await eventually(() => assert.equal(document.querySelector('[aria-labelledby="board-queued"] .issue-card .board-card-title')?.textContent, "Second"));
   assert.deepEqual(posted, [{ repo: "acme/app", number: 12 }]);
+});
+
+test("a Needs you card whose pull request waits for your ok approves it from the board at the commit shown", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+  const head = "e0d8c4d3".padEnd(40, "0");
+  const posts = [];
+  globalThis.fetch = dom.window.fetch = async (path, options = {}) => {
+    if (options.method === "POST") {
+      posts.push([path, JSON.parse(options.body)]);
+      return new Response(JSON.stringify({ queued: true }), { status: 202 });
+    }
+    if (path === "/api/v1/merge-queue") {
+      return new Response(JSON.stringify({ configured: true, view: { next: [], held: [{ n: 4510, head, needs_ok: ["a decision in deploystate.go"] }] } }), { status: 200 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+  const held = labels => ({ ...makeTicket(1, { state: "waiting", minutesAgo: 1 }), title: "Held for an ok", pr_number: 4510, pr_state: "open", pr_labels: labels });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: [held(["queue:done", "needs-martyn"])], runners: [], loaded: true, role: "viewer" })));
+  await act(() => new Promise(resolve => setTimeout(resolve, 40)));
+  assert.equal(document.querySelector(".board-card-approve"), null, "a viewer is offered no ok");
+
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: [held(["queue:done", "needs-martyn"])], runners: [], loaded: true, role: "admin" })));
+  const card = () => document.querySelector('[aria-labelledby="board-needs_you"] .board-card');
+  await eventually(() => assert.ok(card().querySelector('button[aria-label="Approve #4510"]')));
+  const click = button => act(async () => button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  await click(card().querySelector('button[aria-label="Approve #4510"]'));
+  assert.match(card().querySelector(".board-card-ask").textContent, /deploystate\.go/, "it shows what the ok is for before it is given");
+  assert.equal(posts.length, 0, "one click only asks");
+  await click(card().querySelector('button[aria-label="Give your ok to #4510 at e0d8c4d3"]'));
+  assert.deepEqual(posts, [["/api/v1/merge-queue/4510/ok", { sha: head }]]);
+  assert.match(card().querySelector('.board-card-approve[role="status"]').textContent, /Approved at e0d8c4d3/);
+
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: [held(["queue:done", "needs-martyn", "martyn-ok"])], runners: [], loaded: true, role: "admin" })));
+  assert.deepEqual([...document.querySelectorAll('[aria-labelledby="board-merge_queue"] .board-card-title')].map(el => el.textContent), ["Held for an ok"], "once the ok lands it waits to merge");
 });

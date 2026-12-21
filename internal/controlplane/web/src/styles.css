@@ -275,6 +275,10 @@ a.source:hover span { text-decoration: underline; }
 .board-card-step { color: var(--info, var(--primary)); font-weight: 500; font-variant-numeric: tabular-nums; }
 .board-card-action { overflow: hidden; color: var(--muted-foreground); font-family: var(--font-mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
 .board-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
+.board-card-approve { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.board-card-approve[role="status"] { flex-direction: row; align-items: center; color: var(--success); font-size: 11.5px; line-height: 1.4; }
+.board-card-approve-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.board-card-ask { color: var(--muted-foreground); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .board-empty { margin: 0; padding: 8px 4px; color: var(--faint); font-size: 12.5px; }
 .board-column-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; border-top: 1px solid var(--border-subtle); padding: 7px 4px 2px; font-size: 12px; }
 .board-column-summary { color: var(--faint); font-variant-numeric: tabular-nums; }
