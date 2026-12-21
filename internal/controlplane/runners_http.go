@@ -31,8 +31,9 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request, tokenName string) 
 		return
 	}
 	s.credit.Store(tokenName, runnerCredit{Out: request.Out, Reduced: request.Reduced, Hold: request.Hold})
-	if request.Hold != "" {
-		// The runner is not taking work (a full disk): leave the runs queued.
+	if request.Hold != "" || s.paused.Load() != nil {
+		// The runner is not taking work (a full disk), or a person paused the
+		// fleet: leave the runs queued.
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -73,7 +74,39 @@ func (s *Server) listRunners(w http.ResponseWriter, r *http.Request, _ string) {
 		}
 		queue.Blocked = s.blocked(runners, specs)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runners": runners, "queue": queue})
+	fleet := map[string]any{"runners": runners, "queue": queue}
+	if why := s.paused.Load(); why != nil {
+		fleet["paused"] = *why
+	}
+	writeJSON(w, http.StatusOK, fleet)
+}
+
+// pauseFleet stops runners being given new runs, so a person can let the
+// runs going finish and restart the runners on a new build without cutting a
+// step. Runs already going carry on, and queued ones wait. The body may say
+// why: {"reason": "deploy"}.
+func (s *Server) pauseFleet(w http.ResponseWriter, r *http.Request, _ string) {
+	var request struct {
+		Reason string `json:"reason"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, maxRequestBytes, &request) {
+		return
+	}
+	why := strings.TrimSpace(request.Reason)
+	if why == "" {
+		why = "paused"
+	}
+	s.paused.Store(&why)
+	fmt.Fprintf(s.log, "machinist: fleet paused: %s\n", why)
+	writeJSON(w, http.StatusOK, map[string]any{"paused": why})
+}
+
+// resumeFleet gives runners new runs again.
+func (s *Server) resumeFleet(w http.ResponseWriter, _ *http.Request, _ string) {
+	if s.paused.Swap(nil) != nil {
+		fmt.Fprintln(s.log, "machinist: fleet resumed")
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // runnerCredit is what a runner last said about its harnesses' credit.

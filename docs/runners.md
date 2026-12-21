@@ -244,6 +244,21 @@ Give systemd longer than the drain: the packaged unit sets `KillMode=mixed`, so 
 gets the `SIGTERM`, and `TimeoutStopSec=35m`. If you raise `drain_timeout`, raise `TimeoutStopSec`
 above it.
 
+### Pausing the fleet for a deploy
+
+A runner always has steps going, so a restart rarely finds it idle, and a long step would be cut
+at `drain_timeout`. Instead, pause the fleet on the control plane:
+
+```sh
+curl -X PUT  -H "Authorization: Bearer $TOKEN" -d '{"reason":"deploy"}' $URL/api/v1/fleet/pause
+curl -X DELETE -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/pause
+```
+
+While the fleet is paused, no runner is given a new run. Runs already going carry on, and queued
+ones wait. `GET /api/v1/runners` shows `"paused"` with the reason. Restart each runner once its
+runs have finished, then resume. Both calls need a full operator token. The pause is kept in memory,
+so a control plane restart lifts it.
+
 ## Low disk
 
 Before it takes a run, a runner checks the free space where its `data_directory` lives. Below

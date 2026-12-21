@@ -48,6 +48,42 @@ func TestPollWithAHoldLeavesTheRunQueued(t *testing.T) {
 	}
 }
 
+// A person can pause the fleet to deploy a new build: runners are given no
+// new runs, so the ones going finish and each runner empties without a step
+// being cut. Resuming gives them work again.
+func TestAPausedFleetGivesNoNewRunsUntilResumed(t *testing.T) {
+	f := newFixture(t)
+	if _, _, err := f.store.CreateTicket(t.Context(), tickets.NewTicket{Source: "api", Repo: "owner/repo", Title: "T", Body: "Do it", Agent: "default", CreatedBy: "alice", SourceKey: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.engine.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	operator := f.newToken(t, "alice", tickets.RoleOperator)
+	if response, body := f.call(t, http.MethodPut, "/api/v1/fleet/pause", operator, map[string]string{"reason": "deploy 1fcccea2"}); response.StatusCode != http.StatusOK {
+		t.Fatalf("pause = %d: %s", response.StatusCode, body)
+	}
+	poll := protocol.PollRequest{Harnesses: []string{protocol.StepsHarness}}
+	if response, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, poll); response.StatusCode != http.StatusNoContent {
+		t.Fatalf("poll while paused = %d: %s", response.StatusCode, body)
+	}
+	if _, body := f.call(t, http.MethodGet, "/api/v1/runners", f.token, nil); !strings.Contains(string(body), `"paused":"deploy 1fcccea2"`) {
+		t.Fatalf("runners while paused = %s", body)
+	}
+	if response, body := f.call(t, http.MethodDelete, "/api/v1/fleet/pause", "", nil); response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("resume without a token = %d: %s", response.StatusCode, body)
+	}
+	if response, body := f.call(t, http.MethodDelete, "/api/v1/fleet/pause", operator, nil); response.StatusCode != http.StatusNoContent {
+		t.Fatalf("resume = %d: %s", response.StatusCode, body)
+	}
+	if _, body := f.call(t, http.MethodGet, "/api/v1/runners", f.token, nil); strings.Contains(string(body), `"paused"`) {
+		t.Fatalf("runners after resuming = %s", body)
+	}
+	if response, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, poll); response.StatusCode != http.StatusOK {
+		t.Fatalf("poll after resuming = %d: %s", response.StatusCode, body)
+	}
+}
+
 func TestPollRecordsRunnerAndNamesRunAfterToken(t *testing.T) {
 	f := newFixture(t)
 	run := f.queueRun(t)
