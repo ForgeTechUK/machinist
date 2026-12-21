@@ -2059,9 +2059,21 @@ var ErrStillWorking = errors.New("the job is still running")
 // It works on any ticket with nothing running: done, failed, cancelled, or with
 // its pull request open. A cancelled run that has not stopped yet still counts
 // as running. The request is logged as a comment from by, so the
-// next run sees it and the lost-runner count starts again.
-func (s *Store) Rerun(ctx context.Context, ticketID, by string) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "")
+// next run sees it and the lost-runner count starts again. Notes, such as the
+// answer to what the failed run asked, are logged after it.
+func (s *Store) Rerun(ctx context.Context, ticketID, by string, notes ...string) (Ticket, error) {
+	return s.reply(ctx, ticketID, by, TouchRerun, rerunComments("Run the job again.", notes), "")
+}
+
+// rerunComments is the request to run again, then each note that says anything.
+func rerunComments(request string, notes []string) []Comment {
+	comments := []Comment{{Body: request}}
+	for _, note := range notes {
+		if note = strings.TrimSpace(note); note != "" {
+			comments = append(comments, Comment{Body: note})
+		}
+	}
+	return comments
 }
 
 // Repipeline moves an ended ticket onto another pipeline and runs it again
@@ -2199,13 +2211,14 @@ type repipe struct {
 
 // RerunFromStep resumes a failed job from fromStep using the checkpoint saved
 // by its latest failed run. It returns ErrNoCheckpoint when the latest run has
-// no saved checkpoint, or ErrStillWorking when a run is still active.
-func (s *Store) RerunFromStep(ctx context.Context, ticketID, by, fromStep string) (Ticket, error) {
+// no saved checkpoint, or ErrStillWorking when a run is still active. Notes are
+// logged as they are for Rerun.
+func (s *Store) RerunFromStep(ctx context.Context, ticketID, by, fromStep string, notes ...string) (Ticket, error) {
 	fromStep = strings.TrimSpace(fromStep)
 	if fromStep == "" {
 		return Ticket{}, ErrInvalidResumeStep
 	}
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep)
+	return s.reply(ctx, ticketID, by, TouchRerun, rerunComments(fmt.Sprintf("Retry from step %s.", fromStep), notes), fromStep)
 }
 
 // Comment is one comment to add to a ticket's log. Key, when set, is unique:

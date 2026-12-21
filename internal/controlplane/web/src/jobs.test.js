@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardColumns, isSentBack, queueAsk, queueOk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { boardColumns, isSentBack, queueAsk, queueOk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, issueRef, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -490,4 +490,13 @@ test("a failed job goes where its remaining work is, and to Done only with none 
   assert.deepEqual(ids("merge_queue"), ["requeued"], "back in the queue, so its old question holds nothing");
   assert.deepEqual(ids("done"), ["merged", "nothing"]);
   assert.equal(whyNeedsYou(job("marked", marked)).ask, "Which guest?", "the job page asks the marked question");
+});
+
+test("a job's issue number comes from the job or its link", () => {
+  assert.equal(issueRef({ issue_number: 7, source_url: "https://github.com/o/r/issues/8" }), "#7");
+  assert.equal(issueRef({ source_url: "https://github.com/ForgeTechUK/Forge/issues/3911" }), "#3911");
+  assert.equal(issueRef({ source_url: "https://github.com/o/r/issues/3911#issuecomment-1" }), "#3911");
+  assert.equal(issueRef({ source_url: "https://linear.app/team/issue/ENG-158/fix" }), "ENG-158");
+  assert.equal(issueRef({ source_url: "https://github.com/o/r/pull/12" }), "");
+  assert.equal(issueRef({ source: "schedule" }), "");
 });

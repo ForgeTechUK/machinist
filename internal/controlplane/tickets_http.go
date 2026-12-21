@@ -532,6 +532,7 @@ func presetStepIndex(preset factory.Preset, name string) int {
 func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id, tokenName string) (tickets.Ticket, bool) {
 	var request struct {
 		FromStep string `json:"from_step"`
+		Note     string `json:"note"`
 	}
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
@@ -543,7 +544,7 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 	}
 	fromStep := strings.TrimSpace(request.FromStep)
 	if fromStep == "" {
-		ticket, err := s.store.Rerun(r.Context(), id, tokenName)
+		ticket, err := s.store.Rerun(r.Context(), id, tokenName, request.Note)
 		if err != nil {
 			writeTicketError(w, err)
 			return tickets.Ticket{}, false
@@ -584,7 +585,7 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 			}
 		}
 	}
-	ticket, err := s.store.RerunFromStep(r.Context(), id, tokenName, fromStep)
+	ticket, err := s.store.RerunFromStep(r.Context(), id, tokenName, fromStep, request.Note)
 	if err != nil {
 		writeTicketError(w, err)
 		return tickets.Ticket{}, false
