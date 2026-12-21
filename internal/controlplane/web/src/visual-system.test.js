@@ -159,3 +159,9 @@ test("reduced-motion skeleton override follows the base .skeleton rule and mobil
   assert.match(phoneBlock, /\.step-row \{ grid-template-columns: auto minmax\(0, 1fr\) auto auto; \}/);
   assert.match(phoneBlock, /\.step-error,\s*\.step-note,\s*\.step-spend \{ display: none; \}/);
 });
+
+test("a board card's Approve sits above the card's stretched title link, so a click approves rather than opening the job", async () => {
+  const styles = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  assert.match(styles, /\.board-card-title::after \{[^}]*position: absolute;[^}]*inset: 0;/);
+  assert.match(styles, /\.board-card-approve \{[^}]*position: relative;[^}]*z-index: 1;/);
+});
