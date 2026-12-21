@@ -392,6 +392,12 @@ var postgresMigrations = []postgresMigration{
 			`ALTER TABLE runs ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 0`,
 		},
 	},
+	{
+		version: 17,
+		statements: []string{
+			`CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL)`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {

@@ -269,6 +269,24 @@ it is idle, then resume. Both calls need a full operator token. The pause is kep
 control plane restart lifts it. Parking needs a runner built with it. An older runner treats a
 `steps` pause as `runs`.
 
+### Turbo mode
+
+The local model behind `pi` is free but slow. Turbo mode, the switch at the top of the Jobs page,
+runs Sonnet (Claude Code's `sonnet`) wherever an agent would have run on `pi`, as its first choice
+or a fallback. Its other choices stay. A step that is running carries on as it is: the runner reads
+the switch as each step starts, from the run it was given and then from each heartbeat, and sets
+`MACHINIST_TURBO=1` in the step's environment. If every choice an agent has in turbo mode is out of
+credit, it runs on `pi` as usual rather than wait.
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/turbo
+curl -X DELETE -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/turbo
+```
+
+Both need `run` scope, and `GET` says whether it is on, who switched it and when. The switch is kept
+in the database. It needs a runner built with it, and does nothing on a Docker or Kubernetes runner
+after a run has started: those keep what the run began with.
+
 ## Low disk
 
 Before it takes a run, a runner checks the free space where its `data_directory` lives. Below

@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -46,6 +47,7 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request, tokenName string) 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	run.Turbo = s.turboOn(r.Context())
 	writeJSON(w, http.StatusOK, run)
 }
 
@@ -132,6 +134,45 @@ func (s *Server) resumeFleet(w http.ResponseWriter, _ *http.Request, _ string) {
 		fmt.Fprintln(s.log, "machinist: fleet resumed")
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// turboOn is whether turbo mode is on. A store that can't say reads as off:
+// the work still runs, only slower.
+func (s *Server) turboOn(ctx context.Context) bool {
+	turbo, err := s.store.Turbo(ctx)
+	if err != nil {
+		fmt.Fprintf(s.log, "machinist: read turbo mode: %v\n", err)
+	}
+	return turbo.On
+}
+
+// getTurbo says whether turbo mode is on, who last switched it and when.
+func (s *Server) getTurbo(w http.ResponseWriter, r *http.Request, _ string) {
+	turbo, err := s.store.Turbo(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, turbo)
+}
+
+// setTurbo switches turbo mode. On, each step that starts runs on Sonnet where
+// it would have run on pi; the steps running now carry on as they are.
+func (s *Server) setTurbo(on bool) func(http.ResponseWriter, *http.Request, string) {
+	action := "turbo.off"
+	if on {
+		action = "turbo.on"
+	}
+	return func(w http.ResponseWriter, r *http.Request, tokenName string) {
+		actorID, actorName := s.actorInfo(r, tokenName)
+		turbo, err := s.store.SetTurbo(r.Context(), on, actorName)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		s.audit(r, action, actorID, actorName, "fleet", "succeeded")
+		writeJSON(w, http.StatusOK, turbo)
+	}
 }
 
 // runnerCredit is what a runner last said about its harnesses' credit.
@@ -290,7 +331,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, tokenName str
 		return
 	}
 	pause := s.paused.Load()
-	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel, Park: pause != nil && pause.Mode == pauseSteps})
+	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel, Park: pause != nil && pause.Mode == pauseSteps, Turbo: s.turboOn(r.Context())})
 }
 
 // stepCheckpoint keeps the state one of the runner's own running runs saved

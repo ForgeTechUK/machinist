@@ -431,3 +431,55 @@ func TestAgentWritesItsResult(t *testing.T) {
 		t.Fatalf("parked: code %d, result %+v; want until %v", code, got, back)
 	}
 }
+
+// In turbo mode an agent whose file names pi runs on Sonnet, and the job's
+// record of its agents says so. A harness the step excludes stays out.
+func TestAgentRunsOnSonnetInTurboMode(t *testing.T) {
+	control, bin := t.TempDir(), t.TempDir()
+	for path, body := range map[string]string{
+		"agents/green.md": "---\nharness: pi\nmodel: nano\n---\nBuild it.\n",
+		"prompt.md":       "Build the toast.",
+	} {
+		full := filepath.Join(control, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, program := range []string{"claude", "pi"} {
+		if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MACHINIST_DIR", control)
+	t.Setenv("MACHINIST_HARNESS", "")
+	t.Setenv("MACHINIST_MODEL", "")
+	t.Setenv(harness.SeatDirEnv, t.TempDir())
+	t.Setenv(harness.SeatsEnv, "")
+	run := func(turbo, exclude string) string {
+		t.Helper()
+		t.Setenv(harness.TurboEnv, turbo)
+		t.Setenv(harness.ExcludeEnv, exclude)
+		var stdout, stderr bytes.Buffer
+		if code := Execute(t.Context(), []string{"agent", "green"}, strings.NewReader(""), &stdout, &stderr, "test"); code != 0 {
+			t.Fatalf("code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+		}
+		return stdout.String()
+	}
+	if out := run("", ""); !strings.Contains(out, "◆ agent green on pi nano") {
+		t.Fatalf("turbo off:\n%s", out)
+	}
+	if out := run("1", ""); !strings.Contains(out, "◆ agent green on claude sonnet") || !strings.Contains(out, "Turbo mode is on") {
+		t.Fatalf("turbo on:\n%s", out)
+	}
+	if out := run("1", "claude"); !strings.Contains(out, "◆ agent green on pi nano") {
+		t.Fatalf("turbo on, claude excluded:\n%s", out)
+	}
+	log, err := os.ReadFile(filepath.Join(control, harness.AgentLogFile))
+	if err != nil || !strings.Contains(string(log), `"model":"sonnet"`) {
+		t.Fatalf("agents log = %q, err = %v; want Sonnet in it", log, err)
+	}
+}

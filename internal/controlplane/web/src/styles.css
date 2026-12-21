@@ -237,6 +237,13 @@ a.source:hover span { text-decoration: underline; }
 .credit-out-pill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent); border-radius: 999px; background: var(--warning-soft); padding: 1px 8px 1px 6px; color: var(--warning); font-size: 11.5px; line-height: 18px; }
 .credit-reduced { padding-left: 8px; }
 .running-harness b { color: var(--info); font-weight: 600; font-variant-numeric: tabular-nums; }
+.turbo-switch { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); padding: 5px 6px 5px 10px; color: var(--muted-foreground); font-size: 12.5px; line-height: 19px; font-weight: 500; transition: color .12s ease, background-color .12s ease, box-shadow .12s ease; }
+.turbo-switch:hover:not(:disabled) { background: var(--surface-raised); color: var(--foreground); }
+.turbo-switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.turbo-switch:disabled { cursor: default; }
+.turbo-state { min-width: 30px; border-radius: 999px; background: var(--muted); padding: 0 7px; color: var(--muted-foreground); font-size: 11px; line-height: 19px; text-align: center; }
+.turbo-switch[aria-checked="true"] { background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent); color: var(--warning); }
+.turbo-switch[aria-checked="true"] .turbo-state { background: var(--warning); color: var(--background); }
 .board-toggles { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
 .last-dispatch { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .last-dispatch time { color: var(--muted-foreground); }

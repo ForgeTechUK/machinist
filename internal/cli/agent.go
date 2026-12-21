@@ -22,7 +22,7 @@ func newAgentCommand(options *commandOptions) *cobra.Command {
 		Short: "Run one of the factory's agents inside a step",
 		Long: "Run the agent in $MACHINIST_DIR/agents/<name>.md on the job's prompt. Its system prompt is where it is working, " +
 			"then prompts/rules.md if there is one, then the agent file's prompt. MACHINIST_HARNESS and MACHINIST_MODEL, when set, " +
-			"override the harness and model from the agent file; MACHINIST_EXCLUDE_HARNESS drops harnesses from its choices, and MACHINIST_FALLBACK (harness:model,...) replaces its fallbacks. " +
+			"override the harness and model from the agent file; MACHINIST_EXCLUDE_HARNESS drops harnesses from its choices, and MACHINIST_FALLBACK (harness:model,...) replaces its fallbacks. With MACHINIST_TURBO=1 (turbo mode), Sonnet runs in the place of pi. " +
 			"Each agent that starts is appended to $MACHINIST_DIR/agents.jsonl. Progress prints as readable lines, " +
 			"and the tokens and cost the agent reports are recorded. It exits with the agent's exit code. " +
 			"With " + AgentResultEnv + " set, it writes how the agent ended there as JSON: outcome done, failed or parked, " +
@@ -56,7 +56,20 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 	seats := harness.ParseSeats(os.Getenv(harness.SeatsEnv))
 	seatDir := os.Getenv(harness.SeatDirEnv)
 	usagePath := filepath.Join(control, harness.UsageFile)
+	turbo := os.Getenv(harness.TurboEnv) == "1"
+	wanted := agent
 	for {
+		if turbo {
+			agent = wanted
+			// A harness the step may not run on stays out in turbo mode too.
+			if fast, err := wanted.Turbo(seatDir).Exclude(strings.Split(os.Getenv(harness.ExcludeEnv), ",")); err == nil {
+				agent = fast
+			}
+			if agent.Harness != wanted.Harness {
+				fmt.Fprintf(options.stdout, "%sTurbo mode is on: %s runs on %s %s instead of %s %s\n", harness.ActionPrefix,
+					agent.Name, agent.Harness, agent.Model, wanted.Harness, wanted.Model)
+			}
+		}
 		// Every choice out of credit for long: park the job rather than
 		// hold the runner, and let the control plane resume this step.
 		if back, out := agent.CreditBack(seatDir); out && back.Sub(time.Now()) > harness.ParkAfter {

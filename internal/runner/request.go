@@ -87,6 +87,11 @@ type RunRequest struct {
 	// A local runner sets it, and each step starts with a fresh token, so no
 	// step outlives the hour a token lasts. It is never sent.
 	RefreshToken func(ctx context.Context) (string, error) `json:"-"`
+	// Turbo says turbo mode was on when the control plane gave the run out.
+	Turbo bool `json:"turbo,omitempty"`
+	// TurboNow, when set, says whether turbo mode is on now. A local runner
+	// sets it, and each step asks as it starts. It is never sent.
+	TurboNow func() bool `json:"-"`
 	// ResumeFromStep, when set, runs checkout (if present), restores
 	// Checkpoint, skips earlier steps, and executes from this step onward.
 	ResumeFromStep string               `json:"resume_from_step,omitempty"`
@@ -94,6 +99,14 @@ type RunRequest struct {
 	// Resume is the JSON payload of the call that resumed the job from a
 	// gate, written to protocol.ResumeFile. Empty means none.
 	Resume string `json:"resume,omitempty"`
+}
+
+// turbo is whether turbo mode is on for a step starting now.
+func (r RunRequest) turbo() bool {
+	if r.TurboNow != nil {
+		return r.TurboNow()
+	}
+	return r.Turbo
 }
 
 // RunResult is what one run produced, on either runner type.

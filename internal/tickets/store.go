@@ -200,6 +200,7 @@ CREATE TABLE IF NOT EXISTS leader_leases (
   name TEXT PRIMARY KEY,
   holder_id TEXT NOT NULL,
   lease_expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS automations (
   name TEXT PRIMARY KEY,
   repo TEXT NOT NULL,
@@ -2123,14 +2124,26 @@ func (s *Store) SetDoctor(ctx context.Context, ticketID string, doctor json.RawM
 	return nil
 }
 
-// ErrNotFailed means a question was put on a job that hasn't failed, so
-// nothing is waiting on its answer.
+// ErrNotFailed means a question was put on or settled for a job that hasn't
+// failed, so nothing is waiting on its answer.
 var ErrNotFailed = errors.New("only a failed job can ask a person")
 
 // AskPerson marks a failed job as waiting on a person's answer to question,
 // which puts it in the board's Needs you. The mark lives in the doctor's note,
 // so the note on a later failure replaces it.
 func (s *Store) AskPerson(ctx context.Context, ticketID, question string) error {
+	return s.editDoctor(ctx, ticketID, map[string]any{"needs_you": true, "for_person": question})
+}
+
+// SettleAsk says what a failed job asked was settled outside it, such as by
+// closing its issue, so the board no longer shows it as work left. The
+// doctor's note keeps why.
+func (s *Store) SettleAsk(ctx context.Context, ticketID, note string) error {
+	return s.editDoctor(ctx, ticketID, map[string]any{"needs_you": false, "for_person": "", "settled": note})
+}
+
+// editDoctor sets keys of a failed job's doctor note, keeping the rest.
+func (s *Store) editDoctor(ctx context.Context, ticketID string, set map[string]any) error {
 	return s.inTx(ctx, func(tx querier) error {
 		ticket, err := s.loadTicketForUpdate(ctx, tx, ticketID)
 		if err != nil {
@@ -2145,11 +2158,11 @@ func (s *Store) AskPerson(ctx context.Context, ticketID, question string) error 
 				note = map[string]json.RawMessage{} // Not a note: the question stands alone.
 			}
 		}
-		asked, err := json.Marshal(question)
-		if err != nil {
-			return err
+		for key, value := range set {
+			if note[key], err = json.Marshal(value); err != nil {
+				return err
+			}
 		}
-		note["needs_you"], note["for_person"] = json.RawMessage("true"), asked
 		doctor, err := json.Marshal(note)
 		if err != nil {
 			return err

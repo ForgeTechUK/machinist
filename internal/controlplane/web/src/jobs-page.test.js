@@ -576,3 +576,45 @@ test("a Needs you card whose pull request waits for your ok approves it from the
   await act(async () => root.render(React.createElement(JobsPage, { tickets: [held(["queue:done", "needs-martyn", "martyn-ok"])], runners: [], loaded: true, role: "admin" })));
   assert.deepEqual([...document.querySelectorAll('[aria-labelledby="board-merge_queue"] .board-card-title')].map(el => el.textContent), ["Held for an ok"], "once the ok lands it waits to merge");
 });
+
+test("the board switches turbo mode on and off, and a viewer only sees it while it is on", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+  let on = false;
+  const switched = [];
+  globalThis.fetch = dom.window.fetch = async (path, options = {}) => {
+    if (path !== "/api/v1/fleet/turbo") return new Response("{}", { status: 404 });
+    if (options.method === "PUT" || options.method === "DELETE") {
+      switched.push(options.method);
+      on = options.method === "PUT";
+    }
+    return new Response(JSON.stringify({ on, by: "martyn", at: new Date().toISOString() }), { status: 200 });
+  };
+  const { Turbo } = await server.ssrLoadModule("/src/turbo.jsx");
+  const toggle = () => document.querySelector('[role="switch"][aria-label="Turbo mode"]');
+  const click = () => act(async () => toggle().dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+
+  await act(async () => root.render(React.createElement(Turbo, { key: "viewer", canRun: false })));
+  await act(() => new Promise(resolve => setTimeout(resolve, 40)));
+  assert.equal(toggle(), null, "a viewer sees no switch while it is off");
+
+  await act(async () => root.render(React.createElement(Turbo, { key: "admin", canRun: true })));
+  await eventually(() => assert.equal(toggle()?.getAttribute("aria-checked"), "false"));
+  await click();
+  await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), "true"));
+  assert.match(toggle().title, /Sonnet instead of pi.*by martyn/);
+  await click();
+  await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), "false"));
+  assert.deepEqual(switched, ["PUT", "DELETE"]);
+
+  on = true;
+  await act(async () => root.render(React.createElement(Turbo, { key: "viewer again", canRun: false })));
+  await eventually(() => assert.equal(toggle()?.disabled, true, "a viewer sees it is on, and can't switch it"));
+});
