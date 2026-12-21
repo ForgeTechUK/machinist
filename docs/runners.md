@@ -250,14 +250,24 @@ A runner always has steps going, so a restart rarely finds it idle, and a long s
 at `drain_timeout`. Instead, pause the fleet on the control plane:
 
 ```sh
-curl -X PUT  -H "Authorization: Bearer $TOKEN" -d '{"reason":"deploy"}' $URL/api/v1/fleet/pause
+curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"reason":"deploy","mode":"steps"}' $URL/api/v1/fleet/pause
 curl -X DELETE -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/pause
 ```
 
-While the fleet is paused, no runner is given a new run. Runs already going carry on, and queued
-ones wait. `GET /api/v1/runners` shows `"paused"` with the reason. Restart each runner once its
-runs have finished, then resume. Both calls need a full operator token. The pause is kept in memory,
-so a control plane restart lifts it.
+While the fleet is paused, no runner is given a new run, and queued runs wait. The mode says what
+happens to the runs already going:
+
+- `runs` (the default): they carry on to their end. A job's run holds every step from checkout to
+  publish, so this can take hours.
+- `steps`: each finishes the step it is running and then stops, with the state that step saved.
+  The heartbeat tells the runner to park it. Its job stays working and resumes from the next step
+  once the pause is lifted. The fleet is idle as soon as the longest current step ends. A run
+  whose last step couldn't save its state, and a run's first step, go on as in `runs`.
+
+`GET /api/v1/runners` shows `"paused"` with the reason and `"pause_mode"`. Restart each runner once
+it is idle, then resume. Both calls need a full operator token. The pause is kept in memory, so a
+control plane restart lifts it. Parking needs a runner built with it. An older runner treats a
+`steps` pause as `runs`.
 
 ## Low disk
 

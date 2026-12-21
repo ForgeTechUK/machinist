@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -388,6 +389,8 @@ func (d *Daemon) keepLease(ctx context.Context, runID string, stopRun context.Ca
 				fmt.Fprintf(d.log, "machinist: heartbeat run %s: %v\n", runID, err)
 			} else if beat.Cancel {
 				stopRun()
+			} else if err == nil {
+				d.setPark(runID, beat.Park)
 			}
 		}
 	}
@@ -528,4 +531,25 @@ func retryable(err error) bool {
 	}
 	var network *url.Error
 	return errors.As(err, &network)
+}
+
+// setPark asks the run to stop before its next step, or no longer, as the
+// control plane's heartbeat says (protocol.ParkFile).
+func (d *Daemon) setPark(runID string, park bool) {
+	path := filepath.Join(d.runDirectory(runID), protocol.ParkFile)
+	if !park {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(d.log, "machinist: unpark run %s: %v\n", runID, err)
+		}
+		return
+	}
+	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		return // The run hasn't made its directory yet; the next beat parks it.
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		fmt.Fprintf(d.log, "machinist: park run %s: %v\n", runID, err)
+	}
 }

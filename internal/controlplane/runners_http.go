@@ -75,30 +75,55 @@ func (s *Server) listRunners(w http.ResponseWriter, r *http.Request, _ string) {
 		queue.Blocked = s.blocked(runners, specs)
 	}
 	fleet := map[string]any{"runners": runners, "queue": queue}
-	if why := s.paused.Load(); why != nil {
-		fleet["paused"] = *why
+	if pause := s.paused.Load(); pause != nil {
+		fleet["paused"] = pause.Reason
+		fleet["pause_mode"] = pause.Mode
 	}
 	writeJSON(w, http.StatusOK, fleet)
 }
 
-// pauseFleet stops runners being given new runs, so a person can let the
-// runs going finish and restart the runners on a new build without cutting a
-// step. Runs already going carry on, and queued ones wait. The body may say
-// why: {"reason": "deploy"}.
+// The modes of a fleet pause.
+const (
+	// pauseRuns gives runners no new runs; the runs going finish every step.
+	pauseRuns = "runs"
+	// pauseSteps also stops each run going at the end of its current step,
+	// so the fleet is idle once the longest current step ends. Each job
+	// resumes from its next step when the pause is lifted.
+	pauseSteps = "steps"
+)
+
+// fleetPause is a person's pause of the fleet.
+type fleetPause struct {
+	Reason string `json:"reason"`
+	Mode   string `json:"mode"`
+}
+
+// pauseFleet stops runners being given new runs, so a person can restart them
+// on a new build without cutting a step. In mode "runs" (the default) the
+// runs going carry on to their end; in mode "steps" each stops at the end of
+// the step it is running and its job resumes from the next step after the
+// pause. Queued runs wait either way. The body may say why:
+// {"reason": "deploy", "mode": "steps"}.
 func (s *Server) pauseFleet(w http.ResponseWriter, r *http.Request, _ string) {
-	var request struct {
-		Reason string `json:"reason"`
-	}
+	var request fleetPause
 	if r.ContentLength != 0 && !decodeJSON(w, r, maxRequestBytes, &request) {
 		return
 	}
-	why := strings.TrimSpace(request.Reason)
-	if why == "" {
-		why = "paused"
+	pause := fleetPause{Reason: strings.TrimSpace(request.Reason), Mode: strings.TrimSpace(request.Mode)}
+	if pause.Reason == "" {
+		pause.Reason = "paused"
 	}
-	s.paused.Store(&why)
-	fmt.Fprintf(s.log, "machinist: fleet paused: %s\n", why)
-	writeJSON(w, http.StatusOK, map[string]any{"paused": why})
+	switch pause.Mode {
+	case "":
+		pause.Mode = pauseRuns
+	case pauseRuns, pauseSteps:
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Errorf("mode %q: want %q or %q", pause.Mode, pauseRuns, pauseSteps))
+		return
+	}
+	s.paused.Store(&pause)
+	fmt.Fprintf(s.log, "machinist: fleet paused (%s): %s\n", pause.Mode, pause.Reason)
+	writeJSON(w, http.StatusOK, map[string]any{"paused": pause.Reason, "mode": pause.Mode})
 }
 
 // resumeFleet gives runners new runs again.
@@ -264,7 +289,8 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, tokenName str
 		writeRunError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel})
+	pause := s.paused.Load()
+	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel, Park: pause != nil && pause.Mode == pauseSteps})
 }
 
 // stepCheckpoint keeps the state one of the runner's own running runs saved

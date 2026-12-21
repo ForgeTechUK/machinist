@@ -243,10 +243,27 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 	if request.TimeoutMillis > 0 {
 		deadline = time.Now().Add(time.Duration(request.TimeoutMillis) * time.Millisecond)
 	}
+	// ran says a step of this run has finished, so the state it saved is this
+	// run's own and the run may park before the next one.
+	ran := false
 	for index, step := range request.Steps {
 		if resumeIdx >= 0 && index < resumeIdx && index != checkoutIdx {
 			results[index].Outcome = protocol.StageOutcomeResumed
 			continue
+		}
+		if ran {
+			if cp := parkBefore(runDirectory, step.Name); cp != nil {
+				// The fleet is paused for a deploy: stop here, between steps,
+				// with the state the last step saved. The control plane treats
+				// a run its runner stopped as interrupted, and its job resumes
+				// from this step once the fleet takes work again.
+				_ = log.appendOutput("stdout", []byte("machinist: the fleet is paused; stopping before "+step.Name+", which the job resumes from\n"))
+				output.State = StateCancelled
+				output.FailedStep = step.Name
+				output.Error = "paused before step " + step.Name
+				output.Checkpoint = cp
+				break
+			}
 		}
 		if resumeIdx >= 0 && index == resumeIdx && !restored {
 			if restoreErr := restoreCheckpoint(ctx, workspace, request.Checkpoint, log); restoreErr != nil {
@@ -425,6 +442,7 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			continue
 		}
 		saveStepCheckpoint(request, workspace, runDirectory, index, log)
+		ran = true
 	}
 	if output.State == StateSucceeded && output.Report == nil {
 		output.Report, err = finalReport(workspace.Control)
@@ -748,4 +766,20 @@ func (l *lastLine) String() string {
 		text = "…" + strings.ToValidUTF8(text[len(text)-lastLineShown:], "")
 	}
 	return text
+}
+
+// parkBefore says whether the run should stop before step: its runner has
+// been asked to park it (protocol.ParkFile), and the state the last step
+// saved resumes from step. It returns that state, or nil to run the step: a
+// run whose state after its last step wasn't saved goes on rather than lose
+// the step's work.
+func parkBefore(runDirectory, step string) *protocol.Checkpoint {
+	if _, err := os.Stat(filepath.Join(runDirectory, protocol.ParkFile)); err != nil {
+		return nil
+	}
+	cp, err := ReadStepCheckpoint(runDirectory)
+	if err != nil || cp == nil || cp.FailedStep != step {
+		return nil
+	}
+	return cp
 }
