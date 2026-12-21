@@ -757,6 +757,34 @@ func (s *Server) denyTicket(w http.ResponseWriter, r *http.Request, tokenName st
 	s.writeTicket(w, r, http.StatusOK, ticket)
 }
 
+// askPerson serves POST /api/v1/tickets/{id}/ask-person with {"question"}: it
+// marks a failed job as waiting on a person, so the board shows it in Needs you.
+func (s *Server) askPerson(w http.ResponseWriter, r *http.Request, tokenName string) {
+	var request struct {
+		Question string `json:"question"`
+	}
+	if !decodeJSON(w, r, 8192, &request) {
+		return
+	}
+	question := strings.TrimSpace(request.Question)
+	if question == "" {
+		writeError(w, http.StatusBadRequest, errors.New("question is required"))
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.store.AskPerson(r.Context(), id, question); err != nil {
+		if errors.Is(err, tickets.ErrNotFailed) {
+			writeError(w, http.StatusConflict, err)
+			return
+		}
+		writeTicketError(w, err)
+		return
+	}
+	actorID, actorName := s.actorInfo(r, tokenName)
+	s.audit(r, "job.asked_person", actorID, actorName, id, "succeeded")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) deleteTicket(w http.ResponseWriter, r *http.Request, tokenName string) {
 	id := r.PathValue("id")
 	if err := s.store.DeleteTicket(r.Context(), id); err != nil {

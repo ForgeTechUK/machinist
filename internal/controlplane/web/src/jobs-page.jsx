@@ -9,7 +9,7 @@ import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
   backlogLink, backlogOf, capMeter, lastDispatch, queueLabel, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
-  mergeGateRisk, newestFirst, orderSources, paginationOf, queueAsk, quickCounts, quickFilters, runningJobs,
+  mergeGateRisk, newestFirst, orderSources, paginationOf, personAsk, queueAsk, quickCounts, quickFilters, runningJobs,
   showsBacklog, sourceLabel, sourcesOf, ticketsPath,
 } from "./jobs.js";
 import { Approve, useMergeQueue } from "./approve-ok.jsx";
@@ -112,7 +112,9 @@ function JobCard({ ticket, state, showState, progress, now, ask, onApproved, onS
     </div>
     <a className="board-card-title" href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a>
     {state === "running" && progress && (progress.step || progress.action) && <NowDoing job={progress} now={now} />}
-    {typeof ticket.doctor?.what === "string" && ticket.doctor.what && <p className="board-card-why" title="What the doctor found">{ticket.doctor.what}</p>}
+    {personAsk(ticket)
+      ? <p className="board-card-why" title={personAsk(ticket)}>{personAsk(ticket)}</p>
+      : typeof ticket.doctor?.what === "string" && ticket.doctor.what && <p className="board-card-why" title="What the doctor found">{ticket.doctor.what}</p>}
     {hasFooter && <div className="board-card-foot">
       {showState && <State value={state} />}
       {isGate && <GateBadge ticket={ticket} />}
@@ -186,7 +188,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
         {cards.length + issueCards.length
           ? <ul className="board-cards">
-            {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || column.key === "sent_back" || job.state === "waiting_for_ci" || job.state === "waiting_for_credit"} progress={progress.get(job.ticket.id)} now={now} ask={column.key === "needs_you" && canApprove ? queueAsk(job.ticket, queue) : null} onApproved={reloadQueue} onSignedOut={onSignedOut} />)}
+            {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || column.key === "sent_back" || job.state === "failed" || job.state === "waiting_for_ci" || job.state === "waiting_for_credit"} progress={progress.get(job.ticket.id)} now={now} ask={column.key === "needs_you" && canApprove ? queueAsk(job.ticket, queue) : null} onApproved={reloadQueue} onSignedOut={onSignedOut} />)}
             {(column.key === "human" ? issueCards.filter(item => !item.claimed) : issueCards).map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked" || column.key === "human"} human={column.key === "human"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
             {column.key === "human" && [["Stale claim?", item => item.claimed && isStale(item)], ["Elsewhere", item => item.claimed && !isStale(item)]].map(([label, match]) => issueCards.some(match) && <React.Fragment key={label}>
               <li className="board-subhead" aria-hidden="true">{label}</li>

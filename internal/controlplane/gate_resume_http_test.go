@@ -295,3 +295,31 @@ func TestResumeCallIsRefusedForAWaitForModelCredit(t *testing.T) {
 		t.Fatalf("resume a credit wait = %d: %s", resp.StatusCode, body)
 	}
 }
+
+func TestAskPersonMarksAFailedJobForTheBoard(t *testing.T) {
+	f := newFixture(t)
+	f.useFactory(queueFactory())
+	waiting := pauseAt(t, f, "ask-person", "queue")
+	path := "/api/v1/tickets/" + waiting.ID + "/ask-person"
+	if resp, body := f.call(t, http.MethodPost, path, f.token, map[string]string{"question": "Which guest?"}); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("a waiting job = %d: %s, want 409", resp.StatusCode, body)
+	}
+	if resp, body := f.call(t, http.MethodPost, "/api/v1/tickets/"+waiting.ID+"/deny", f.token, map[string]string{"reason": "no"}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("deny = %d: %s", resp.StatusCode, body)
+	}
+	if _, err := f.store.Rerun(t.Context(), waiting.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.Apply(t.Context(), waiting.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, body := f.call(t, http.MethodPost, path, f.token, map[string]string{"question": "  "}); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("an empty question = %d: %s, want 400", resp.StatusCode, body)
+	}
+	if resp, body := f.call(t, http.MethodPost, path, f.token, map[string]string{"question": "Which guest?"}); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("ask = %d: %s, want 204", resp.StatusCode, body)
+	}
+	if _, body := f.call(t, http.MethodGet, "/api/v1/tickets/"+waiting.ID, f.token, nil); !strings.Contains(string(body), `"for_person":`) {
+		t.Fatalf("detail = %s, want the question", body)
+	}
+}

@@ -1502,6 +1502,20 @@ func (s *Store) ListTicketsPage(ctx context.Context, filter TicketFilter) (Ticke
 	return page, nil
 }
 
+// boardFailedOpenFor is how long a failed job that still has work in it stays
+// on the board outside Done's cap (see boardOpen).
+const boardFailedOpenFor = 14 * 24 * time.Hour
+
+// boardOpen matches the jobs the board always shows, however many have ended:
+// those still going, and those that failed with work left in them, unless
+// their pull request has since merged or closed. A question marked for a
+// person (AskPerson) stays until it is answered; an open pull request to redo
+// or a question the doctor asked stays for boardFailedOpenFor. Its one
+// argument is the oldest updated_at such a failure may have.
+const boardOpen = `state IN ('working','waiting','pr_ready') OR (state = 'failed' AND COALESCE(pr_state, '') NOT IN ('merged','closed') AND (
+  COALESCE(NULLIF(doctor, '')::jsonb->>'for_person', '') <> '' OR (updated_at >= ? AND (
+    COALESCE(pr_state, '') = 'open' OR COALESCE(NULLIF(doctor, '')::jsonb->>'needs_you', '') = 'true'))))`
+
 // ListBoardTickets returns every matching active (queued, running, waiting, or
 // in-review) ticket uncapped, plus at most doneLimit of the most recently
 // updated finished tickets.
@@ -1514,9 +1528,10 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 	}
 
 	where, args := ticketWhere(filter)
+	openArgs := append([]any{stamp(s.now().Add(-boardFailedOpenFor))}, args...)
 	var page TicketPage
 	err := s.inTxReadOnly(ctx, func(tx querier) error {
-		activeRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state IN ('working','waiting','pr_ready') AND (`+where+`) ORDER BY created_at ASC, id ASC`, args...)
+		activeRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE (`+boardOpen+`) AND (`+where+`) ORDER BY created_at ASC, id ASC`, openArgs...)
 		if err != nil {
 			return err
 		}
@@ -1527,12 +1542,12 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 		}
 
 		var doneTotal int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE state NOT IN ('working','waiting','pr_ready') AND (`+where+`)`, args...).Scan(&doneTotal); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE NOT (`+boardOpen+`) AND (`+where+`)`, openArgs...).Scan(&doneTotal); err != nil {
 			return err
 		}
 
-		doneArgs := append(append([]any{}, args...), doneLimit)
-		doneRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state NOT IN ('working','waiting','pr_ready') AND (`+where+`) ORDER BY updated_at DESC, id DESC LIMIT ?`, doneArgs...)
+		doneArgs := append(append([]any{}, openArgs...), doneLimit)
+		doneRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE NOT (`+boardOpen+`) AND (`+where+`) ORDER BY updated_at DESC, id DESC LIMIT ?`, doneArgs...)
 		if err != nil {
 			return err
 		}
@@ -2089,6 +2104,32 @@ func (s *Store) SetDoctor(ctx context.Context, ticketID string, doctor json.RawM
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// ErrNotFailed means a question was put on a job that hasn't failed, so
+// nothing is waiting on its answer.
+var ErrNotFailed = errors.New("only a failed job can ask a person")
+
+// AskPerson marks a failed job as waiting on a person's answer to question,
+// which puts it in the board's Needs you. The mark lives in the doctor's note,
+// so the note on a later failure replaces it.
+func (s *Store) AskPerson(ctx context.Context, ticketID, question string) error {
+	mark, err := json.Marshal(map[string]any{"needs_you": true, "for_person": question})
+	if err != nil {
+		return err
+	}
+	result, err := s.q().ExecContext(ctx, `UPDATE tickets SET doctor=(COALESCE(NULLIF(doctor, ''), '{}')::jsonb || CAST(? AS jsonb))::text WHERE id=? AND state=?`,
+		string(mark), ticketID, StateFailed)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		if _, err := s.Ticket(ctx, ticketID); err != nil {
+			return err
+		}
+		return ErrNotFailed
 	}
 	return nil
 }
