@@ -54,6 +54,40 @@ export function steps(events = [], stages = [], runStatus = "") {
 // actionPrefix starts every line machinist agent-log writes for an action.
 export const actionPrefix = "▸ ";
 
+// A heartbeat a step prints while it waits on a slow command or agent:
+// "<what>: still running: <names>", "<what>: still running (5 min)",
+// "checkout: still cloning (3 min)".
+const heartbeat = /^([\w.-]+(?: [\w.-]+)?): still (?:running|cloning)\b/;
+
+// outputLines turns a step's output into lines a person reads: the agent
+// headers, the agent's actions, its failures and heartbeats, and the text
+// between. Of a run of heartbeats with no other line between, only the last
+// is kept, so a long wait is one line that says how long, not dozens.
+export function outputLines(output = "") {
+  const lines = [];
+  for (const raw of output.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n")) {
+    const text = raw.replace(/\s+$/, "");
+    if (text.startsWith(actionPrefix)) {
+      const action = text.slice(actionPrefix.length).trim();
+      const [verb, ...rest] = action.split(" ");
+      lines.push({ kind: "action", text: action, verb, detail: rest.join(" ") });
+    } else if (text.startsWith("◆ ")) {
+      lines.push({ kind: "agent", text: text.slice(2).trim() });
+    } else if (/^\s+failed: /.test(text) || /^Stopped: /.test(text)) {
+      lines.push({ kind: "failed", text: text.trim() });
+    } else if (heartbeat.test(text)) {
+      const last = lines[lines.length - 1];
+      if (last?.kind === "heartbeat") lines.pop();
+      lines.push({ kind: "heartbeat", text });
+    } else if (text.trim() === "" && lines[lines.length - 1]?.kind === "blank") {
+      continue;
+    } else {
+      lines.push({ kind: text.trim() === "" ? "blank" : "text", text });
+    }
+  }
+  return lines;
+}
+
 // latestAction is the last action a step's output names, without the prefix.
 export function latestAction(output = "") {
   const lines = output.split("\n");
