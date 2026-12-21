@@ -77,7 +77,7 @@ func TestRootlessStartsTheRunsDaemonAsAUnitAndStopRemovesIt(t *testing.T) {
 		t.Fatalf("socket = %q", daemon.Socket)
 	}
 	started := calls(t, log)
-	for _, want := range []string{"--user", "--unit=machinist-docker-t_0123456789abcdef", "RuntimeMaxSec=28800", "KillMode=control-group",
+	for _, want := range []string{"--user", "--unit=machinist-docker-t_0123456789abcdef", "RuntimeMaxSec=28800", "KillMode=control-group", "Delegate=cpu cpuset io memory pids",
 		"dockerd-rootless.sh", "--data-root " + dir + "/data", "--host unix://" + dir + "/d.sock", "--registry-mirror http://mirror:5000", "mdx-456789abcdef"} {
 		if !strings.Contains(started, want) {
 			t.Fatalf("systemd-run got:\n%s\nwant %q", started, want)

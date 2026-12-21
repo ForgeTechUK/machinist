@@ -105,7 +105,10 @@ func (r Rootless) Start(ctx context.Context, dir, run string) (*Daemon, error) {
 	maxRuntime := r.maxRuntime()
 	args := []string{"--user", "--unit=" + d.unit, "--collect", "--quiet",
 		fmt.Sprintf("--property=RuntimeMaxSec=%d", int(maxRuntime.Seconds())),
-		"--property=KillMode=control-group", "--"}
+		"--property=KillMode=control-group",
+		// Without delegated controllers the daemon's containers can't create
+		// or join cgroups, as a test that limits a container needs.
+		"--property=Delegate=cpu cpuset io memory pids", "--"}
 	args = append(args, command...)
 	args = append(args, "--data-root", filepath.Join(dir, "data"), "--exec-root", d.exec,
 		"--pidfile", filepath.Join(dir, "dockerd.pid"), "--host", "unix://"+d.Socket)

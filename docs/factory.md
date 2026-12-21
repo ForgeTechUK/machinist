@@ -591,6 +591,16 @@ MACHINIST_PRICES={"gemini-4-neon":{"input":1.25,"cached_input":0.31,"output":10}
 An agent on `gemini-4-neon-high` is priced from the `gemini-4-neon` entry. A
 model with no entry reports no cost and logs one warning.
 
+#### Cloning from a local mirror
+
+Jobs that start together each fetch a repository's whole history. A runner
+with `git_mirrors: /var/lib/machinist/mirrors` in its config keeps one bare
+mirror per repository there, fetched before each run (runs of one repository
+wait for each other's fetch), and gives its steps the mirror's path in
+`MACHINIST_GIT_MIRROR`. A checkout script uses it with
+`git clone --reference-if-able "$MACHINIST_GIT_MIRROR"`. A mirror that can't be
+fetched is logged and the run carries on without it.
+
 #### Fallback harnesses and seats
 
 A runner can limit how many agents run on a harness at once, with
@@ -716,6 +726,12 @@ docker_guard:
   and subgid ranges, `slirp4netns` or `pasta`), `dockerd-rootless.sh` and
   `rootlesskit` on `PATH`, and lingering (`loginctl enable-linger`), so its
   systemd user manager runs without a login.
+- The unit is started with `Delegate=cpu cpuset io memory pids`, so containers
+  that create or join cgroups work as under a rootful daemon. The runner's
+  systemd user manager must itself be delegated those controllers (a
+  `user@.service.d` drop-in with `Delegate=cpu cpuset io memory pids`, as
+  rootless Docker's own documentation describes); without it, such
+  containers fail with `join its group: invalid argument`.
 - Each daemon has its own image store, so use a mirror to keep pulls fast,
   and allow disk for the images each running job pulls.
 
