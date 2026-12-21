@@ -57,10 +57,11 @@ type Server struct {
 	schedule *sources.Schedule
 	version  string
 	log      io.Writer
-	// paused, when set, is why runners are given no new runs (a person
-	// draining the fleet for a deploy). Runs already going carry on. It lives
-	// in memory: a control plane restart lifts it.
-	paused atomic.Pointer[string]
+	// paused, when set, says runners are given no new runs (a person
+	// draining the fleet for a deploy), and whether runs going stop at the end
+	// of their current step. It lives in memory: a control plane restart
+	// lifts it.
+	paused atomic.Pointer[fleetPause]
 	// backlog is the latest work waiting to become jobs, per repository.
 	backlog *backlogs
 	// reports rebuilds server.reports on their timers.

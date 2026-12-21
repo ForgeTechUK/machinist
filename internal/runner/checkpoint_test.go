@@ -559,3 +559,48 @@ func TestTheStepCheckpointNamesTheNextStep(t *testing.T) {
 		t.Fatalf("step checkpoint = %+v, err = %v; want the state after implement, resuming at publish", cp, err)
 	}
 }
+
+// A runner asked to park a run (the fleet paused for a deploy) stops it
+// between steps: the step going finishes, and the run ends before the next
+// one with the state that step saved, so its job resumes from there.
+func TestAParkedRunStopsBeforeItsNextStep(t *testing.T) {
+	bare := initBareRemote(t)
+	data := t.TempDir()
+	request := stepsRequest(
+		Step{Name: "checkout", Run: checkoutScript(bare)},
+		// The runner's heartbeat writes the park file while a step runs.
+		Step{Name: "implement", Run: `printf 'x\n' > "$MACHINIST_DIR/x.md"; : > "` + filepath.Join(data, "runs", testRunID, protocol.ParkFile) + `"`},
+		Step{Name: "publish", Run: `printf 'Published.\n' > "$MACHINIST_DIR/result.md"`},
+	)
+	got := RunSteps(t.Context(), request, prepare(t, request), data)
+	if got.State != StateCancelled || got.FailedStep != "publish" || got.Error != "paused before step publish" {
+		t.Fatalf("run = %+v, want cancelled before publish", got)
+	}
+	if got.Checkpoint == nil || got.Checkpoint.FailedStep != "publish" || got.Checkpoint.ControlFiles["x.md"] != "x\n" {
+		t.Fatalf("checkpoint = %+v, want the state after implement, resuming at publish", got.Checkpoint)
+	}
+	if got.Stages[1].State != string(StateSucceeded) || got.Stages[2].State != protocol.StageSkipped {
+		t.Fatalf("stages = %+v, want implement done and publish not run", got.Stages)
+	}
+}
+
+// A run is never parked before its first step, even when asked to before it
+// starts: it has no state of its own yet. It parks after that step.
+func TestAParkedRunStillRunsItsFirstStep(t *testing.T) {
+	data := t.TempDir()
+	request := stepsRequest(
+		Step{Name: "one", Run: `true`},
+		Step{Name: "two", Run: `printf 'Done.\n' > "$MACHINIST_DIR/result.md"`},
+	)
+	directory := filepath.Join(data, "runs", testRunID)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, protocol.ParkFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := RunSteps(t.Context(), request, prepare(t, request), data)
+	if got.State != StateCancelled || got.FailedStep != "two" || got.Stages[0].State != string(StateSucceeded) {
+		t.Fatalf("run = %+v, want step one run and the run parked before two", got)
+	}
+}

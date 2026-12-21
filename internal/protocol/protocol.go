@@ -45,6 +45,11 @@ type PollRequest struct {
 
 type HeartbeatResponse struct {
 	Cancel bool `json:"cancel"`
+	// Park asks the run to stop at the end of the step it is running: the
+	// fleet is paused for a deploy. The run ends after that step with the
+	// state the step saved, and its job resumes from the next step once the
+	// fleet takes work again.
+	Park bool `json:"park,omitempty"`
 }
 
 // Completion ends a run. Error says why a run has no report. Patch is the
@@ -96,6 +101,11 @@ type TriggerRequest struct {
 // so no step or agent writes it). The runner sends it to the control plane,
 // and a run interrupted later resumes from the step it names.
 const StepCheckpointFile = "step-checkpoint.json"
+
+// ParkFile, in a run's directory, asks the run to stop before its next step.
+// The runner writes it while the control plane's heartbeat says park, and
+// removes it when it no longer does.
+const ParkFile = "park"
 
 // CheckpointSkipFiles are the control files a checkpoint leaves out: what
 // Machinist itself writes for one run (a step's usage, the hand-over and

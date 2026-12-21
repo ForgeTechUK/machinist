@@ -160,3 +160,93 @@ func TestRerunWhileWaitingReturnsConflict(t *testing.T) {
 		t.Fatalf("rerun from_step while waiting: status=%d body=%s, want 409", resp.StatusCode, body)
 	}
 }
+
+// A fleet paused in mode "steps" tells each runner, on its heartbeat, to park
+// its runs at the end of the current step. A run that stops there reports
+// itself cancelled with the state its last step saved; its job stays working
+// and, once the pause is lifted, resumes from the step it stopped before.
+func TestAFleetPausedAtStepEndParksRunsAndResumesThem(t *testing.T) {
+	f := newFixture(t)
+	loaded := &factory.Factory{
+		Presets: map[string]factory.Preset{
+			"default": {Name: "default", Steps: []runner.Step{{Name: "checkout", Run: "true"}, {Name: "implement", Run: "true"}, {Name: "review", Run: "true"}}},
+		},
+		Files: map[string]string{},
+	}
+	f.server.factory = loaded
+	f.server.engine.Factory = loaded
+	ticket := f.assign(t, "park-1")
+	if err := f.server.engine.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	run1, err := f.server.engine.Assign(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false)
+	if err != nil || run1 == nil {
+		t.Fatalf("run1 = %+v, err = %v", run1, err)
+	}
+	beat := func() protocol.HeartbeatResponse {
+		t.Helper()
+		resp, body := f.call(t, http.MethodPost, "/api/v1/runs/"+run1.RunID+"/heartbeat", f.token, struct{}{})
+		var got protocol.HeartbeatResponse
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &got) != nil {
+			t.Fatalf("heartbeat = %d: %s", resp.StatusCode, body)
+		}
+		return got
+	}
+	operator := f.newToken(t, "alice", tickets.RoleOperator)
+	pause := func(mode string) (*http.Response, []byte) {
+		return f.call(t, http.MethodPut, "/api/v1/fleet/pause", operator, map[string]string{"reason": "deploy", "mode": mode})
+	}
+	if resp, body := pause("later"); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("pause with an unknown mode = %d: %s", resp.StatusCode, body)
+	}
+	if resp, body := pause(""); resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"mode":"runs"`) {
+		t.Fatalf("pause = %d: %s", resp.StatusCode, body)
+	}
+	if beat().Park {
+		t.Fatal("a pause of new runs parked a run going")
+	}
+	if resp, body := pause("steps"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("pause at step end = %d: %s", resp.StatusCode, body)
+	}
+	if got := beat(); !got.Park || got.Cancel {
+		t.Fatalf("heartbeat while paused at step end = %+v, want park", got)
+	}
+
+	// The runner stops the run before review, with the state implement saved.
+	parked := protocol.Completion{
+		State:      tickets.RunCancelled,
+		Error:      "paused before step review",
+		FailedStep: "review",
+		Checkpoint: &protocol.Checkpoint{FailedStep: "review", HeadSHA: "2222222", ControlFiles: map[string]string{"plan.md": "kept\n"}},
+		Stages: []protocol.StageResult{
+			{Name: "checkout", Kind: "step", State: "succeeded"},
+			{Name: "implement", Kind: "step", State: "succeeded"},
+			{Name: "review", Kind: "step", State: protocol.StageSkipped},
+		},
+	}
+	if resp, body := f.call(t, http.MethodPost, "/api/v1/runs/"+run1.RunID+"/complete", f.token, parked); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete = %d: %s", resp.StatusCode, body)
+	}
+	if got, err := f.store.Ticket(t.Context(), ticket.ID); err != nil || got.State != tickets.StateWorking {
+		t.Fatalf("ticket = %+v, err = %v; want it still working", got, err)
+	}
+	if err := f.server.engine.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	poll := protocol.PollRequest{Harnesses: []string{protocol.StepsHarness}}
+	if resp, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, poll); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("poll while paused = %d: %s", resp.StatusCode, body)
+	}
+
+	if resp, body := f.call(t, http.MethodDelete, "/api/v1/fleet/pause", operator, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("resume = %d: %s", resp.StatusCode, body)
+	}
+	resp, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, poll)
+	var run2 runner.RunRequest
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &run2) != nil {
+		t.Fatalf("poll after resuming = %d: %s", resp.StatusCode, body)
+	}
+	if run2.ResumeFromStep != "review" || run2.Checkpoint == nil || run2.Checkpoint.HeadSHA != "2222222" || run2.Checkpoint.ControlFiles["plan.md"] != "kept\n" {
+		t.Fatalf("run2 = %+v, want it to resume from review with the parked state", run2)
+	}
+}
