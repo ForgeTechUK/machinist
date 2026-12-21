@@ -9,7 +9,7 @@ import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGa
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
 import { Source } from "./source-mark.jsx";
-import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, pipeline, pollEvents, runSpend, spend, spendTitle, stepTime, steps, stitchExecution } from "./step-log.js";
+import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, outputLines, pipeline, pollEvents, runSpend, spend, spendTitle, stepTime, steps, stitchExecution } from "./step-log.js";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 
@@ -179,7 +179,29 @@ function StepOutput({ text }) {
     const node = pane.current;
     following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
   };
-  return <pre ref={pane} className="step-output" onScroll={scrolled}>{text}</pre>;
+  return <div ref={pane} className="step-output" role="log" onScroll={scrolled}>
+    {outputLines(text).map((line, index) => <OutputLine key={index} line={line} />)}
+  </div>;
+}
+
+// OutputLine is one line of a step's output, styled by what it is: an agent's
+// action reads as a verb and what it acted on, a heartbeat and a blank line
+// recede, and the agent's own words read as prose.
+function OutputLine({ line }) {
+  switch (line.kind) {
+    case "action":
+      return <div className="output-action" title={line.text}><ChevronRight className="output-action-mark size-3" aria-hidden="true" /><span className="output-action-verb">{line.verb}</span>{line.detail && <span className="output-action-detail">{line.detail}</span>}</div>;
+    case "agent":
+      return <div className="output-agent">{line.text}</div>;
+    case "failed":
+      return <div className="output-failed">{line.text}</div>;
+    case "heartbeat":
+      return <div className="output-heartbeat">{line.text}</div>;
+    case "blank":
+      return <div className="output-blank" aria-hidden="true" />;
+    default:
+      return <div className="output-text">{line.text}</div>;
+  }
 }
 
 // WorkspaceRestore tucks behind-the-scenes checkpoint restore (resumed checkout)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, outputLimit, pipeline, pollEvents, runSpend, spend, stepTime, steps, stitchExecution } from "./step-log.js";
+import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, outputLimit, outputLines, pipeline, pollEvents, runSpend, spend, stepTime, steps, stitchExecution } from "./step-log.js";
 
 const output = (text, stream = "stdout") => ({ type: "process.output", stream, encoding: "base64", data: Buffer.from(text).toString("base64") });
 const started = name => ({ type: "step.started", message: `name=${name}`, time: "2026-11-17T21:24:57Z" });
@@ -449,4 +449,42 @@ test("stitchExecution only marks approved waiting runs as queued/pending while t
   assert.equal(cancelledAfterApproval.status, "cancelled");
   assert.equal(cancelledAfterApproval.list[1].state, "approved");
   assert.equal(cancelledAfterApproval.list[2].state, "skipped");
+});
+
+test("outputLines reads a step's output as headers, actions, failures, heartbeats and text", () => {
+  const output = [
+    "◆ agent scope-check on pi forgestruck-mistral-nano",
+    "Pi started",
+    "scope-check: still running: scope-check",
+    "▸ Read AGENTS.md",
+    "scope-check: still running: scope-check",
+    "scope-check: still running: scope-check",
+    "▸ Run rg -n \"Symbol\" src",
+    "  failed: bash",
+    "",
+    "",
+    "Scope holds.",
+    "checks: still running (10 min)",
+    "checks: still running (15 min)",
+    "",
+  ].join("\n");
+  assert.deepEqual(outputLines(output), [
+    { kind: "agent", text: "agent scope-check on pi forgestruck-mistral-nano" },
+    { kind: "text", text: "Pi started" },
+    { kind: "heartbeat", text: "scope-check: still running: scope-check" },
+    { kind: "action", text: "Read AGENTS.md", verb: "Read", detail: "AGENTS.md" },
+    { kind: "heartbeat", text: "scope-check: still running: scope-check" },
+    { kind: "action", text: "Run rg -n \"Symbol\" src", verb: "Run", detail: "rg -n \"Symbol\" src" },
+    { kind: "failed", text: "failed: bash" },
+    { kind: "blank", text: "" },
+    { kind: "text", text: "Scope holds." },
+    { kind: "heartbeat", text: "checks: still running (15 min)" },
+  ]);
+});
+
+test("outputLines keeps a script's own output as text", () => {
+  assert.deepEqual(outputLines("FAIL tests/styles.test.ts\r\n  expected 1"), [
+    { kind: "text", text: "FAIL tests/styles.test.ts" },
+    { kind: "text", text: "  expected 1" },
+  ]);
 });

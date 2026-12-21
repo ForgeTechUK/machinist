@@ -139,6 +139,38 @@ func TestPiFormatTurnsEventsIntoLines(t *testing.T) {
 	}
 }
 
+// A Mistral scope step on pi printed 117 KB, almost all of it two events the
+// formatter passed through as raw JSON: the session header, and the system
+// message (its content a string, not blocks) holding the whole system prompt
+// and every tool's schema. Every Pi event is Pi's to show or hide.
+func TestPiFormatHidesEventsItDoesNotRender(t *testing.T) {
+	stream := `{"type":"session","version":3,"id":"s1","cwd":"/work"}
+{"type":"agent_start"}
+{"type":"message_start","message":{"role":"system","content":"You are a coding assistant running inside pi","sections":{"tools":[{"name":"ctx_batch","parameters":{"type":"object"}}]}}}
+{"type":"message_end","message":{"role":"system","content":"You are a coding assistant running inside pi"}}
+{"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Look"}]},"assistantMessageEvent":{"type":"text_delta","delta":"Look"}}
+{"type":"some_future_event","payload":{"big":"schema"}}
+{"type":"message_end","message":{"role":"assistant","content":"Scope holds.","usage":{"input":10,"output":2}}}
+panic: runtime error
+{"not":"an event"}
+{"type":"agent_end"}
+`
+	var out bytes.Buffer
+	if _, err := (Pi{}).Format(strings.NewReader(stream), &out, "/work"); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"Pi started",
+		"Scope holds.",
+		"panic: runtime error",
+		`{"not":"an event"}`,
+		"Finished after 0 turns",
+	}, "\n") + "\n"
+	if out.String() != want {
+		t.Fatalf("output =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
 // agyStream is a real agy 1.5.14 run with gemini-4-neon-high, with the init
 // tool list cut short, a failing command and an edit added.
 const agyStream = `{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-high","cwd":"/work","tools":["run_command","view_file"],"permission_mode":"always-proceed"}}
