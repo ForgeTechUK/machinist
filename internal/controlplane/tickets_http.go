@@ -542,6 +542,10 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 			return tickets.Ticket{}, false
 		}
 	}
+	if err := s.checkRerun(r.Context(), id, request.Note); err != nil {
+		writeRerunError(w, err)
+		return tickets.Ticket{}, false
+	}
 	fromStep := strings.TrimSpace(request.FromStep)
 	if fromStep == "" {
 		ticket, err := s.store.Rerun(r.Context(), id, tokenName, request.Note)

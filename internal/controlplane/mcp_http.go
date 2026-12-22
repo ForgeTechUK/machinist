@@ -218,11 +218,12 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "rerun_job",
-		Description: "Start a new attempt for an ended job.",
+		Description: "Start a new attempt for an ended job. A failed job is refused until something has changed: say what, or answer what it asked, in note.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"job_id": map[string]any{"type": "string", "description": "Job ID to rerun (e.g. t_...)."},
+				"note":   map[string]any{"type": "string", "description": "What has changed since the job failed, or the answer to its question. Every agent step reads it."},
 			},
 			"required":             []string{"job_id"},
 			"additionalProperties": false,
@@ -1024,6 +1025,7 @@ func (s *Server) mcpDenyJob(r *http.Request, auth tickets.TokenAuth, raw []byte)
 func (s *Server) mcpRerunJob(ctx context.Context, auth tickets.TokenAuth, raw []byte) (any, error) {
 	var args struct {
 		JobID string `json:"job_id"`
+		Note  string `json:"note"`
 	}
 	if err := decodeMCPArgs(raw, &args); err != nil {
 		return nil, err
@@ -1032,7 +1034,11 @@ func (s *Server) mcpRerunJob(ctx context.Context, auth tickets.TokenAuth, raw []
 	if id == "" {
 		return nil, errors.New("job_id is required")
 	}
-	ticket, err := s.store.Rerun(ctx, id, auth.Name)
+	err := s.checkRerun(ctx, id, args.Note)
+	var ticket tickets.Ticket
+	if err == nil {
+		ticket, err = s.store.Rerun(ctx, id, auth.Name, args.Note)
+	}
 	if errors.Is(err, tickets.ErrNotFound) {
 		return nil, fmt.Errorf("job %q not found", id)
 	}

@@ -390,6 +390,8 @@ a.board-card-ref:hover { text-decoration: underline; }
 .job-page .prose a { color: var(--info); overflow-wrap: anywhere; }
 .job-page .prose a:hover { text-decoration: underline; }
 .run-again, .cancel-job, .delete-job { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.run-again-note { display: flex; flex-direction: column; gap: 8px; width: 340px; max-width: 100%; margin-bottom: 4px; }
+.run-again-note .prose { margin: 0; font-size: 13px; }
 .run-again-buttons, .delete-job-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* The pipeline: one node per step, left to right, compact so 6-7 steps fit cleanly on desktop. */
