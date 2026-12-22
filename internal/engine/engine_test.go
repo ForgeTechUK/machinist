@@ -308,7 +308,9 @@ func TestReportRows(t *testing.T) {
 		{"no report", protocol.Completion{State: tickets.RunSucceeded}, nil, tickets.StateFailed, "The run ended without a report: succeeded"},
 		{"malformed report", succeed("complete", "old"), nil, tickets.StateFailed, "The run ended without a report: report outcome"},
 		{"run failed", protocol.Completion{State: tickets.RunFailed, Error: "exit 7"}, nil, tickets.StateFailed, "The run ended without a report: exit 7"},
-		{"run failed with report", protocol.Completion{State: tickets.RunFailed, Error: "step check: exit 1", Report: &protocol.Report{Outcome: protocol.OutcomeFailed, Summary: "Check test failed: https://ci.example.test/1"}}, found, tickets.StateFailed, "Check test failed: https://ci.example.test/1"},
+		{"run failed with report", protocol.Completion{State: tickets.RunFailed, Error: "step check: exit 1", Report: &protocol.Report{Outcome: protocol.OutcomeFailed, Summary: "Check test failed: https://ci.example.test/1"}}, found, tickets.StateFailed, "step check: exit 1.\n\nThe step's notes:\n\nCheck test failed: https://ci.example.test/1"},
+		{"run failed with notes that give the error", protocol.Completion{State: tickets.RunFailed, Error: "step check: exit 1", Report: &protocol.Report{Outcome: protocol.OutcomeFailed, Summary: "Stopped: step check: exit 1"}}, nil, tickets.StateFailed, "Stopped: step check: exit 1"},
+		{"run timed out with notes", protocol.Completion{State: tickets.RunTimedOut, Error: "step fix: command exceeded timeout", Report: &protocol.Report{Outcome: protocol.OutcomeFailed, Summary: "Fixed the parser"}}, nil, tickets.StateFailed, "step fix: command exceeded timeout.\n\nThe step's notes:\n\nFixed the parser"},
 		{"deadline", protocol.Completion{State: tickets.RunTimedOut, Error: "command exceeded timeout"}, nil, tickets.StateFailed, "The run ended without a report: command exceeded"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
