@@ -61,6 +61,9 @@ type Daemon struct {
 	// held is the reason the runner takes no work, so the log says so once
 	// each way.
 	held atomic.Value
+	// stopping reports whether the runner was told to stop, which it was while
+	// it still waits for its steps too. Run sets it before it serves a slot.
+	stopping func() bool
 	// drained is set once the drain limit stopped the runs still going.
 	drained atomic.Bool
 	// reduced is set while the runner takes work for config.Reduce.Slots
@@ -142,6 +145,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 		}
 	}
+	d.stopping = func() bool { return ctx.Err() != nil }
 	// ctx ending stops the claiming of runs. With a drain limit, the runs
 	// already going get that long to finish before runCtx stops them.
 	runCtx, stopRuns := context.WithCancel(ctx)
@@ -334,9 +338,11 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 
 	stopCheckpoints()
 	stopEvents()
-	if ctx.Err() != nil && (d.drained.Load() && result.State == runner.StateCancelled || endedByStop(result)) {
-		// The runner is stopping and its drain limit passed, or its stop
-		// terminated the step: this step was cut short, not failed. Leave the run to its lease, which expires and
+	if ctx.Err() != nil && d.drained.Load() && result.State == runner.StateCancelled || d.stopping() && endedByStop(result) {
+		// The runner is stopping and its drain limit passed, or a signal to
+		// the service terminated the step, which can come while the runner
+		// still waits for its steps (ctx not ended): this step was cut
+		// short, not failed. Leave the run to its lease, which expires and
 		// resumes it from the state the last finished step saved.
 		d.sendInterrupted(request.RunID)
 	} else {
