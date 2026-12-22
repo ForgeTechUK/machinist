@@ -437,7 +437,8 @@ func (s *Server) childJobViews(ctx context.Context, parentID string, stateOf fun
 		if len(runs) > 0 {
 			latestRun := &runs[len(runs)-1]
 			runnerName = latestRun.Runner
-			if latestRun.Report != nil {
+			// A failed child's message carries its step's error as well as these notes.
+			if latestRun.Report != nil && child.State != tickets.StateFailed {
 				summary = strings.TrimSpace(latestRun.Report.Summary)
 			}
 			if len(latestRun.Stages) == 0 && (latestRun.Status == tickets.RunRunning || latestRun.Status == tickets.RunQueued) {

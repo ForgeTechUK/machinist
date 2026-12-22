@@ -891,7 +891,7 @@ so a commit never picks them up. Each file must be a regular file of at most 64 
 
 | File | Effect |
 | --- | --- |
-| `result.md` | When every step passes, its text is the job's result. Without it the result is "Every step passed." |
+| `result.md` | When every step passes, its text is the job's result. Without it the result is "Every step passed." When a step fails, text it wrote there follows the step's error in the job's message. |
 
 Steps run headless and nothing can answer a question mid-step (use a [`gate:` step](#approval-gates)
 when a job should pause between steps for human approval). `prompts/rules.md` tells the agent to
