@@ -176,7 +176,7 @@ func agentTurn(control, name string) (system, task string, agent harness.Agent, 
 		parts = append(parts, strings.TrimSpace(string(rules)))
 	}
 	parts = append(parts, agent.Prompt)
-	prompt, err := os.ReadFile(filepath.Join(control, "prompt.md"))
+	prompt, err := os.ReadFile(filepath.Join(control, protocol.PromptFile))
 	if err != nil {
 		return "", "", harness.Agent{}, fmt.Errorf("read the job's prompt: %w", err)
 	}

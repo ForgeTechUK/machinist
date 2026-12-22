@@ -110,14 +110,20 @@ const StepCheckpointFile = "step-checkpoint.json"
 // removes it when it no longer does.
 const ParkFile = "park"
 
+// PromptFile is the job's log as the run was given it: its request and every
+// reply so far. Each agent of the run reads it.
+const PromptFile = "prompt.md"
+
 // CheckpointSkipFiles are the control files a checkpoint leaves out: what
-// Machinist itself writes for one run (a step's usage, the hand-over and
-// finish files, the on_failure hook's input and output, the backlog, the
-// saved patch and a resume call's payload). Everything else in $MACHINIST_DIR, in any folder, is the job's
+// Machinist itself writes for one run (the prompt, a step's usage, the
+// hand-over and finish files, the on_failure hook's input and output, the
+// backlog, the saved patch and a resume call's payload). A rerun's prompt
+// holds the replies made since the checkpoint, so an old one must never
+// replace it. Everything else in $MACHINIST_DIR, in any folder, is the job's
 // state and is checkpointed whole, so a step resumed later sees every file the
 // steps before it left, whatever the pipeline names them.
 var CheckpointSkipFiles = []string{
-	"usage.json", ShipFile, FinishFile, FailureFile, DoctorFile, BacklogFile, PatchFile, ResumeFile,
+	PromptFile, "usage.json", ShipFile, FinishFile, FailureFile, DoctorFile, BacklogFile, PatchFile, ResumeFile,
 }
 
 // FactoryDirs are the control folders Machinist fills from the deployed

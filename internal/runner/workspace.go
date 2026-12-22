@@ -74,7 +74,7 @@ func PrepareWorkspace(options WorkspaceOptions) (Workspace, error) {
 		paths[index] = canonical
 	}
 	workspace := Workspace{Directory: paths[0], Control: paths[1]}
-	if err := os.WriteFile(filepath.Join(workspace.Control, "prompt.md"), []byte(request.Prompt), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(workspace.Control, protocol.PromptFile), []byte(request.Prompt), 0o600); err != nil {
 		return Workspace{}, err
 	}
 	if err := writeFiles(workspace.Control, request.Files); err != nil {
