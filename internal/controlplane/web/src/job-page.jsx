@@ -503,6 +503,16 @@ function RunAgain({ ticketID, fromStep = "", onDone, onSignedOut }) {
     }
   }
   return <div className="run-again">
+    <div className="run-again-buttons">
+      {fromStep && <Button variant="default" size="sm" onClick={() => rerun(fromStep)} disabled={Boolean(busy) || needsNote} aria-busy={busy === "resume" || undefined}>
+        {busy === "resume" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
+        {busy === "resume" ? "Starting" : `Retry from ${fromStep}`}
+      </Button>}
+      <Button variant="outline" size="sm" onClick={() => rerun("")} disabled={Boolean(busy) || needsNote} aria-busy={busy === "full" || undefined}>
+        {busy === "full" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <RotateCcw className="size-3.5" aria-hidden="true" />}
+        {busy === "full" ? "Starting" : "Run again"}
+      </Button>
+    </div>
     {unchanged && <div className="run-again-note">
       <p className="prose" id="run-again-why" role="status">{unchanged}</p>
       <input
@@ -517,16 +527,6 @@ function RunAgain({ ticketID, fromStep = "", onDone, onSignedOut }) {
         autoFocus
       />
     </div>}
-    <div className="run-again-buttons">
-      {fromStep && <Button variant="default" size="sm" onClick={() => rerun(fromStep)} disabled={Boolean(busy) || needsNote} aria-busy={busy === "resume" || undefined}>
-        {busy === "resume" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
-        {busy === "resume" ? "Starting" : `Retry from ${fromStep}`}
-      </Button>}
-      <Button variant="outline" size="sm" onClick={() => rerun("")} disabled={Boolean(busy) || needsNote} aria-busy={busy === "full" || undefined}>
-        {busy === "full" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <RotateCcw className="size-3.5" aria-hidden="true" />}
-        {busy === "full" ? "Starting" : "Run again"}
-      </Button>
-    </div>
     {error && <p className="form-error" role="alert">{error}</p>}
   </div>;
 }
