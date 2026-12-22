@@ -45,5 +45,5 @@ curl -sS -X POST "$MACHINIST_URL/mcp" \
 | `approve_job` | `run` | Approve a job paused at an approval gate (`id`, optional `reason`) so it resumes from the next step |
 | `deny_job` | `run` | Deny a job paused at an approval gate (`id`, optional `reason`), cancelling the job |
 | `cancel_job` | `run` | Cancel an active (`queued`, `running`, or `waiting`) job; its pull request stays open |
-| `rerun_job` | `run` | Start a new attempt for an ended job (`job_id`) |
+| `rerun_job` | `run` | Start a new attempt for an ended job (`job_id`). A failed job needs a `note` saying what has changed unless something has |
 | `get_stats` | `read` | Get Dashboard throughput, PR merge rate, cycle time and spend metrics (optional `days`, `repo`) |

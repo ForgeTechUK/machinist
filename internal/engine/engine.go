@@ -1384,7 +1384,7 @@ func decide(status string, report *protocol.Report, reason string, pr *PR) ticke
 		transition.State = tickets.StateFailed
 		if report != nil {
 			transition.Report = report.Outcome + ": " + report.Summary
-			transition.Message = report.Summary
+			transition.Message = failureMessage(reason, report.Summary)
 			return transition
 		}
 		if reason == "" {
@@ -1432,6 +1432,21 @@ func decide(status string, report *protocol.Report, reason string, pr *PR) ticke
 		transition.State, transition.Message = tickets.StateFailed, report.Summary
 	}
 	return transition
+}
+
+// failureMessage says why a run failed: the step's own error first, then the
+// notes the step left in result.md. The notes are an agent's account of its
+// work, often written before the check that failed, so they never stand in for
+// the error.
+func failureMessage(reason, notes string) string {
+	reason, notes = strings.TrimSpace(reason), strings.TrimSpace(notes)
+	if reason == "" || strings.Contains(notes, reason) {
+		return notes
+	}
+	if notes == "" {
+		return sentence(reason)
+	}
+	return sentence(reason) + "\n\nThe step's notes:\n\n" + notes
 }
 
 // HasAll says whether have holds every name in want.

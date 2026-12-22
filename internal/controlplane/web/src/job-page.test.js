@@ -500,6 +500,61 @@ test("clicking Retry from <step> posts from_step to /rerun and refreshes", { tim
   assert.equal(fullCall.body, undefined, "Run again must send no body");
 });
 
+test("a rerun refused because nothing changed asks what has, and sends it", { timeout: 30000 }, async context => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/#/jobs/t_1" });
+  const previous = new Map();
+  for (const name of ["window", "document", "navigator", "HTMLElement", "MouseEvent", "fetch", "IS_REACT_ACT_ENVIRONMENT"]) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    if (name in dom.window) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: dom.window[name] });
+  }
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url, method: init.method || "GET", body: init.body });
+    if (url.endsWith("/rerun") && !JSON.parse(init.body || "{}").note) {
+      return { ok: false, status: 409, json: async () => ({ error: "Nothing has changed since this job failed at review.", code: "nothing_changed" }) };
+    }
+    if (url.endsWith("/rerun")) {
+      return { ok: true, status: 200, json: async () => ({ ...ticket, state: "working" }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ events: [], cursor: 0 }) };
+  };
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    dom.window.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  const { JobView } = await server.ssrLoadModule("/src/job-page.jsx");
+  const detail = {
+    ticket: { ...ticket, state: "failed" },
+    steps: [{ name: "checkout", agents: [] }, { name: "implement", agents: [] }, { name: "review", agents: [] }],
+    runs: [{ id: "run_1", status: "failed", failed_step: "review", checkpoint: true, started_at: now, ended_at: now }],
+  };
+  await act(async () => root.render(React.createElement(JobView, { detail })));
+  const button = () => [...document.querySelectorAll(".job-actions button")].find(found => found.textContent.includes("Retry from review"));
+  const click = () => act(async () => button().dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  assert.equal(document.querySelector(".run-again-note"), null, "nothing is asked until it is needed");
+  await click();
+  assert.match(document.querySelector(".run-again-note").textContent, /Nothing has changed since this job failed at review\./);
+  assert.equal(button().disabled, true, "a retry waits for the note");
+  const input = document.querySelector(".run-again-note input");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, " The table was renamed. ");
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  await click();
+  const sent = calls.filter(call => call.url.endsWith("/rerun")).at(-1);
+  assert.deepEqual(JSON.parse(sent.body), { from_step: "review", note: "The table was renamed." });
+  assert.equal(document.querySelector(".run-again-note"), null);
+});
+
 test("JobView displays non-empty job inputs under job facts and omits empty ones", { timeout: 30000 }, async context => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   context.after(() => server.close());
