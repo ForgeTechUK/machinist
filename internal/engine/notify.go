@@ -22,7 +22,8 @@ const (
 )
 
 // Notifier tells someone when a job needs a person: when it pauses at an
-// approval gate, its pull request waits for a person, or the job fails.
+// approval gate, its pull request waits for a person, the job fails, or its
+// agent has printed nothing for hours (Ticket.QuietSince).
 // Implementations must not block the caller or fail the ticket.
 type Notifier interface {
 	Notify(ticket tickets.Ticket)
@@ -69,6 +70,9 @@ func notificationText(ticket tickets.Ticket, ticketURL string) string {
 		action = "waiting for approval"
 	case tickets.StateFailed:
 		action = "failed"
+	}
+	if ticket.QuietSince != nil {
+		action = "no progress since " + ticket.QuietSince.UTC().Format("15:04 UTC on 2 January")
 	}
 	var b strings.Builder
 	if ticket.Repo != "" {

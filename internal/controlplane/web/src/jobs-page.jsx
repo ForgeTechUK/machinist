@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, CirclePause, Columns3, List, Lock, Plus, RefreshCw, Rows3, UserRound } from "lucide-react";
+import { ChevronLeft, ChevronRight, CirclePause, Columns3, List, Lock, Plus, RefreshCw, Rows3, TriangleAlert, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
@@ -92,13 +92,16 @@ function JobList({ jobs, running, pagination, onPrev, onNext }) {
 }
 
 // NowDoing is the step a running job is on, how long it has been on it, and
-// the last thing its agent did.
+// the last thing its agent did. An agent flagged for printing nothing in hours
+// is still running; the card says since how long, so a person can look.
 function NowDoing({ job, now }) {
   const since = Date.parse(job.step_started_at || job.started_at);
+  const quiet = Date.parse(job.quiet_since);
   return <div className="board-card-now">
     {job.step && <span className="board-card-step">{job.step}{Number.isFinite(since) && <> · {formatDuration(now - since)}</>}</span>}
     <AgentBadges agents={job.running_agent ? [job.running_agent] : job.agents} />
     {job.action && <span className="board-card-action" title={job.action}>{job.action}</span>}
+    {Number.isFinite(quiet) && <span className="board-card-quiet" title="The agent is still running but has printed nothing for hours. Open the job to see what it did last, and cancel it if it is stuck."><TriangleAlert className="size-3" aria-hidden="true" />No progress for {formatDuration(now - quiet)}</span>}
   </div>;
 }
 

@@ -392,7 +392,7 @@ func (s *Server) ingestEvents(w http.ResponseWriter, r *http.Request, tokenName 
 	if !decodeJSON(w, r, protocol.MaxRunEventBatchBytes, &batch) {
 		return
 	}
-	cursor, err := s.store.IngestRunEvents(r.Context(), r.PathValue("id"), batch.Events)
+	cursor, quiet, err := s.store.IngestRunEvents(r.Context(), r.PathValue("id"), batch.Events)
 	if err != nil {
 		if errors.Is(err, tickets.ErrRunNotActive) || errors.Is(err, tickets.ErrNotFound) {
 			writeRunError(w, err)
@@ -400,6 +400,9 @@ func (s *Server) ingestEvents(w http.ResponseWriter, r *http.Request, tokenName 
 		}
 		writeError(w, http.StatusBadRequest, err)
 		return
+	}
+	if quiet {
+		s.engine.FlagQuiet(r.Context(), r.PathValue("id"))
 	}
 	writeJSON(w, http.StatusOK, protocol.RunEventPage{Cursor: cursor})
 }

@@ -847,6 +847,13 @@ func TestPostgresMigrationV16RanksRuns(t *testing.T) {
 	}
 }
 
+func TestPostgresMigrationV19FlagsAQuietAgent(t *testing.T) {
+	last := postgresMigrationAt(t, 19)
+	if last.version != 19 || !strings.Contains(strings.Join(last.statements, "\n"), `ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS quiet_since`) {
+		t.Fatalf("latest postgres migration = %+v", last)
+	}
+}
+
 // postgresMigrationAt finds a migration by its version, so adding one doesn't
 // break the tests of the others.
 func postgresMigrationAt(t *testing.T, version int) postgresMigration {

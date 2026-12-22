@@ -584,6 +584,7 @@ type mcpJobDetail struct {
 	Children      []childJobView    `json:"children,omitempty"`
 	CurrentStep   string            `json:"current_step,omitempty"`
 	LatestAction  string            `json:"latest_action,omitempty"`
+	QuietSince    *time.Time        `json:"quiet_since,omitempty"`
 	Steps         []mcpJobStep      `json:"steps"`
 	PRNumber      int               `json:"pr_number,omitempty"`
 	PRState       string            `json:"pr_state,omitempty"`
@@ -1138,7 +1139,7 @@ func (s *Server) mcpJobDetail(ctx context.Context, ticket tickets.Ticket) (mcpJo
 		}
 		detail.LatestAction = progress.Action
 		if state == JobRunning {
-			detail.CurrentStep = progress.Step
+			detail.CurrentStep, detail.QuietSince = progress.Step, progress.QuietSince
 		}
 		if len(latestRun.Stages) == 0 {
 			startedSteps, err = s.store.RunStartedSteps(ctx, latestRun.ID)

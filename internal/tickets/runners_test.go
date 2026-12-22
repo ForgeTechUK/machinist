@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/owainlewis/machinist/internal/harness"
 	"github.com/owainlewis/machinist/internal/protocol"
 	"strings"
 	"testing"
@@ -141,7 +142,7 @@ func TestFleetShowsWhatARunningJobIsDoing(t *testing.T) {
 	}
 	ingest := func(events ...json.RawMessage) RunnerJob {
 		t.Helper()
-		if _, err := store.IngestRunEvents(t.Context(), claim.Run.ID, events); err != nil {
+		if _, _, err := store.IngestRunEvents(t.Context(), claim.Run.ID, events); err != nil {
 			t.Fatal(err)
 		}
 		runners, _ := fleet(t, store)
@@ -168,6 +169,45 @@ func TestFleetShowsWhatARunningJobIsDoing(t *testing.T) {
 	}
 	if job := ingest(started(9, "publish", "2026-11-10T09:05:00Z")); job.Step != "publish" || job.Action != "" {
 		t.Fatalf("a new step kept the last one's action: %+v", job)
+	}
+}
+
+func TestFleetFlagsAnAgentThatPrintsNothingUntilItPrintsAgain(t *testing.T) {
+	store := openStore(t)
+	if err := store.RecordRunner(t.Context(), "runner-1", "local", []string{"claude"}, nil, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	claim := claimRun(t, store, createTicket(t, store, "api:1"))
+	since := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	sequence := int64(0)
+	ingest := func(text string) (RunnerJob, bool) {
+		t.Helper()
+		sequence++
+		body, _ := json.Marshal(protocol.RunEvent{Sequence: sequence, Type: "process.output", Stream: "stdout", Encoding: "base64", Data: base64.StdEncoding.EncodeToString([]byte(text + "\n"))})
+		_, quiet, err := store.IngestRunEvents(t.Context(), claim.Run.ID, []json.RawMessage{body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runners, _ := fleet(t, store)
+		return runners[0].Jobs[0], quiet
+	}
+	start := harness.AgentStartLine(harness.Agent{Name: "revise", Harness: "pi", Model: "nano"})
+	if job, quiet := ingest(start); quiet || job.QuietSince != nil {
+		t.Fatalf("flagged at its start: %+v", job)
+	}
+	job, quiet := ingest(harness.QuietLine("revise", since))
+	if !quiet || job.QuietSince == nil || !job.QuietSince.Equal(since) || job.RunningAgent == nil {
+		t.Fatalf("quiet = %v, job %+v", quiet, job)
+	}
+	if job, quiet := ingest("revise: still running: revise"); quiet || job.QuietSince == nil {
+		t.Fatalf("a heartbeat cleared or repeated the flag: %v, %+v", quiet, job)
+	}
+	if job, quiet := ingest(harness.MovingLine("revise")); quiet || job.QuietSince != nil {
+		t.Fatalf("still flagged once it printed again: %+v", job)
+	}
+	ingest(harness.QuietLine("revise", since))
+	if job, _ := ingest(harness.AgentEndLine); job.QuietSince != nil {
+		t.Fatalf("still flagged after the agent ended: %+v", job)
 	}
 }
 

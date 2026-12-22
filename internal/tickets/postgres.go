@@ -404,6 +404,12 @@ var postgresMigrations = []postgresMigration{
 			`CREATE TABLE IF NOT EXISTS fleet_pause (name TEXT PRIMARY KEY, reason TEXT NOT NULL, mode TEXT NOT NULL)`,
 		},
 	},
+	{
+		version: 19,
+		statements: []string{
+			`ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS quiet_since TEXT`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {
