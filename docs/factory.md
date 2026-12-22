@@ -882,7 +882,7 @@ A step also gets the variables in the runner's `env` list. See
 [Runners](runners.md#what-steps-can-use).
 
 The prompt is the job's request. It is on stdin and
-in `$MACHINIST_DIR/prompt.md`. A step need not read it.
+in `$MACHINIST_DIR/prompt.md`. A step need not read it. A rerun from a step gets a fresh one, with every reply since.
 
 ### Control files
 

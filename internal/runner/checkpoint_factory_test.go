@@ -159,3 +159,23 @@ func TestRestoreKeepsTheFactoryThisRunInstalled(t *testing.T) {
 		t.Fatal("the restore brought back a factory file the live factory doesn't have")
 	}
 }
+
+// #3911, #2007 and #3449 were answered and rerun from a step, and asked the
+// same questions again: the restore wrote the checkpoint's old prompt over the
+// one that held the answers.
+func TestARerunFromAStepSeesTheRepliesSinceItsCheckpoint(t *testing.T) {
+	workspace, err := PrepareWorkspace(WorkspaceOptions{
+		Root: t.TempDir(), Home: t.TempDir(), Request: RunRequest{Prompt: "Fix it.\n\nYes, ship it."},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := &protocol.Checkpoint{ControlFiles: map[string]string{protocol.PromptFile: "Fix it.", "review.json": "{}"}}
+	if err := restoreCheckpoint(t.Context(), workspace, cp, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(workspace.Control, protocol.PromptFile))
+	if err != nil || string(got) != "Fix it.\n\nYes, ship it." {
+		t.Fatalf("the rerun's prompt is %q, %v, want the one with the reply", got, err)
+	}
+}
