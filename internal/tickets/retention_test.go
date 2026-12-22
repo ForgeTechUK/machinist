@@ -282,7 +282,7 @@ func TestPruneRunBlobsRetentionAndProtections(t *testing.T) {
 		if err != nil || claim == nil {
 			t.Fatalf("ClaimRun(%s) = (%+v, %v)", key, claim, err)
 		}
-		if _, err := store.IngestRunEvents(ctx, claim.Run.ID, []json.RawMessage{
+		if _, _, err := store.IngestRunEvents(ctx, claim.Run.ID, []json.RawMessage{
 			json.RawMessage(`{"sequence":1,"time":"2026-10-01T12:00:01Z","type":"step.started","message":"name=work"}`),
 			json.RawMessage(`{"sequence":2,"time":"2026-10-01T12:00:02Z","type":"step.finished","message":"name=work"}`),
 		}); err != nil {

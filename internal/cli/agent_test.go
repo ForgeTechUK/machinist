@@ -395,6 +395,7 @@ func TestAgentWritesItsResult(t *testing.T) {
 	t.Setenv(harness.SeatsEnv, "")
 	resultPath := filepath.Join(t.TempDir(), "result.json")
 	t.Setenv(AgentResultEnv, resultPath)
+	var lastOutput string
 	run := func(body string) (int, AgentResult) {
 		t.Helper()
 		if err := os.WriteFile(agentScript, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
@@ -403,6 +404,7 @@ func TestAgentWritesItsResult(t *testing.T) {
 		_ = os.Remove(resultPath)
 		var stdout, stderr bytes.Buffer
 		code := Execute(t.Context(), []string{"agent", "review"}, strings.NewReader(""), &stdout, &stderr, "test")
+		lastOutput = stdout.String()
 		raw, err := os.ReadFile(resultPath)
 		if err != nil {
 			t.Fatalf("no result file: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
@@ -417,6 +419,13 @@ func TestAgentWritesItsResult(t *testing.T) {
 	if code, got := run("exit 0\n"); code != 0 || got.Outcome != OutcomeDone || got.Exit != 0 || got.Agent != "review" || !got.Until.IsZero() {
 		t.Fatalf("done: code %d, result %+v", code, got)
 	}
+	// An agent that prints nothing for a while is flagged and left to finish.
+	after := harness.QuietAfter
+	harness.QuietAfter = 20 * time.Millisecond
+	if code, got := run("sleep 0.3\nexit 0\n"); code != 0 || got.Outcome != OutcomeDone || !strings.Contains(lastOutput, "◆ agent review has printed nothing since ") {
+		t.Fatalf("quiet: code %d, result %+v, output:\n%s", code, got, lastOutput)
+	}
+	harness.QuietAfter = after
 	if code, got := run("exit 3\n"); code != 3 || got.Outcome != OutcomeFailed || got.Exit != 3 {
 		t.Fatalf("failed: code %d, result %+v", code, got)
 	}

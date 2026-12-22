@@ -284,6 +284,7 @@ a.board-card-ref:hover { text-decoration: underline; }
 .board-card-why { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; border-top: 1px solid var(--border-subtle); padding-top: 7px; color: var(--muted-foreground); font-size: 11.5px; line-height: 1.4; }
 .board-card-step { color: var(--info, var(--primary)); font-weight: 500; font-variant-numeric: tabular-nums; }
 .board-card-action { overflow: hidden; color: var(--muted-foreground); font-family: var(--font-mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
+.board-card-quiet { display: inline-flex; align-items: center; gap: 5px; color: var(--warning); font-weight: 500; font-variant-numeric: tabular-nums; }
 .board-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
 .board-card-approve { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .board-card-approve[role="status"] { flex-direction: row; align-items: center; color: var(--success); font-size: 11.5px; line-height: 1.4; }

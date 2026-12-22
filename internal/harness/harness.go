@@ -293,9 +293,10 @@ func Run(ctx context.Context, format Formatter, command []string, stdin io.Reade
 	return RunTail(ctx, format, command, stdin, stdout, stderr, usagePath, nil)
 }
 
-// RunTail is Run that also keeps the end of what the agent printed, on stdout
-// and stderr as it came, in tail, so the caller can read why it stopped.
-func RunTail(ctx context.Context, format Formatter, command []string, stdin io.Reader, stdout, stderr io.Writer, usagePath string, tail *Tail) (int, error) {
+// RunTail is Run that also copies what the agent printed, on stdout and stderr
+// as it came, to tail, so the caller can read why it stopped or see that it
+// still prints. Both streams write to tail at once. It may be nil.
+func RunTail(ctx context.Context, format Formatter, command []string, stdin io.Reader, stdout, stderr io.Writer, usagePath string, tail io.Writer) (int, error) {
 	if len(command) == 0 {
 		return 2, errors.New("name the agent command after --")
 	}

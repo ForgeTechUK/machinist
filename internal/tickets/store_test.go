@@ -549,16 +549,16 @@ func TestIngestRunEventsIsOrderedAndIdempotent(t *testing.T) {
 	ticket := createTicket(t, store, "api:1")
 	claim := claimRun(t, store, ticket)
 	id := claim.Run.ID
-	if cursor, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(1, "a"), event(2, "b")}); err != nil || cursor != 2 {
+	if cursor, _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(1, "a"), event(2, "b")}); err != nil || cursor != 2 {
 		t.Fatalf("cursor = %d, err = %v", cursor, err)
 	}
-	if cursor, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(2, "b"), event(3, "c")}); err != nil || cursor != 3 {
+	if cursor, _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(2, "b"), event(3, "c")}); err != nil || cursor != 3 {
 		t.Fatalf("replay cursor = %d, err = %v", cursor, err)
 	}
-	if _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(5, "e")}); err == nil {
+	if _, _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(5, "e")}); err == nil {
 		t.Fatal("gap accepted")
 	}
-	if _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(1, "different")}); err == nil {
+	if _, _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(1, "different")}); err == nil {
 		t.Fatal("conflict accepted")
 	}
 	page, err := store.RunEvents(t.Context(), id, 1)
@@ -566,7 +566,7 @@ func TestIngestRunEventsIsOrderedAndIdempotent(t *testing.T) {
 		t.Fatalf("page = %+v, err = %v", page, err)
 	}
 	completeRun(t, store, id, StateDone)
-	if _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(4, "d")}); !errors.Is(err, ErrRunNotActive) {
+	if _, _, err := store.IngestRunEvents(t.Context(), id, []json.RawMessage{event(4, "d")}); !errors.Is(err, ErrRunNotActive) {
 		t.Fatalf("ended run accepted events: %v", err)
 	}
 }
@@ -1398,7 +1398,7 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 		t.Helper()
 		ticket := createTicket(t, store, key)
 		claim := claimRun(t, store, ticket)
-		if _, err := store.IngestRunEvents(ctx, claim.Run.ID, []json.RawMessage{
+		if _, _, err := store.IngestRunEvents(ctx, claim.Run.ID, []json.RawMessage{
 			json.RawMessage(`{"sequence":1,"time":"2026-01-02T03:01:00Z","type":"step.started","message":"name=work"}`),
 		}); err != nil {
 			t.Fatalf("IngestRunEvents: %v", err)

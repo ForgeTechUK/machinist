@@ -97,6 +97,11 @@ minutes unless the step sets one, is stopped and the job fails saying so. So a h
 frees its runner slot. An agent prints a line for each message and action, so only a single
 tool call that long stays quiet; give such a step a longer `idle_timeout`.
 
+A step script that prints heartbeats while its agent works never goes silent, so Machinist also
+watches the agent itself. When it has printed nothing for 3 hours, the job's card says so and
+`notify.webhook` gets one message. Nothing is stopped: a long build is work too, and a person can
+tell which it is from the last thing the agent did.
+
 A hard limit is still there when a step or pipeline needs one, such as a deploy script:
 
 ```yaml

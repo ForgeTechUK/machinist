@@ -310,6 +310,9 @@ type Ticket struct {
 	ParentTicketID string `json:"parent_ticket_id,omitempty"`
 	// MergeSHA is the merge commit SHA passed to a child job triggered on_merge.
 	MergeSHA string `json:"merge_sha,omitempty"`
+	// QuietSince is set only on the ticket a notification is about: since when
+	// its running agent has printed nothing. RunnerJob has the current value.
+	QuietSince *time.Time `json:"-"`
 }
 
 // Gate is the persisted approval-gate state and decision history on a ticket.
@@ -591,7 +594,7 @@ func openSQLite(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = addColumns(db, "run_progress", "agent TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err = addColumns(db, "run_progress", "agent TEXT NOT NULL DEFAULT ''", "quiet_since TEXT"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -3071,13 +3074,13 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 }
 
 // IngestRunEvents stores a run's activity in order and returns the highest
-// stored sequence. Repeats of stored events are accepted.
-func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json.RawMessage) (int64, error) {
+// stored sequence. Repeats of stored events are accepted. quiet says these
+// events flagged the run's agent as having printed nothing for hours.
+func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json.RawMessage) (cursor int64, quiet bool, err error) {
 	if len(events) > protocol.MaxRunEventBatch {
-		return 0, errors.New("event batch too large")
+		return 0, false, errors.New("event batch too large")
 	}
-	var cursor int64
-	err := s.inTx(ctx, func(tx querier) error {
+	err = s.inTx(ctx, func(tx querier) error {
 		run, err := s.loadRunForUpdate(ctx, tx, runID)
 		if err != nil {
 			return err
@@ -3092,6 +3095,7 @@ func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json
 		if err != nil {
 			return err
 		}
+		before := now.quietSince
 		for _, raw := range events {
 			var event protocol.RunEvent
 			if len(raw) > 128<<10 || json.Unmarshal(raw, &event) != nil || event.Sequence < 1 || event.Type == "" {
@@ -3121,9 +3125,10 @@ func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json
 			cursor = event.Sequence
 			now.note(event)
 		}
+		quiet = now.quietSince != "" && now.quietSince != before
 		return saveProgress(ctx, tx, runID, now)
 	})
-	return cursor, err
+	return cursor, quiet && err == nil, err
 }
 
 // RunEvents returns one page of a run's activity after a cursor.

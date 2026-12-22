@@ -1245,6 +1245,29 @@ func (e *Engine) notifyIfNeeded(ticket tickets.Ticket) {
 	e.Notify.Notify(ticket)
 }
 
+// FlagQuiet tells someone that a run's agent has printed nothing for hours. The
+// run goes on: a person decides whether it is stuck. The flag itself is kept
+// with the run's progress, so failing to send this loses only the message.
+func (e *Engine) FlagQuiet(ctx context.Context, runID string) {
+	if e.Notify == nil {
+		return
+	}
+	run, err := e.Store.Run(ctx, runID)
+	if err != nil {
+		return
+	}
+	ticket, err := e.Store.Ticket(ctx, run.TicketID)
+	if err != nil {
+		return
+	}
+	progress, err := e.Store.RunProgress(ctx, runID)
+	if err != nil || progress.QuietSince == nil {
+		return
+	}
+	ticket.QuietSince = progress.QuietSince
+	e.Notify.Notify(ticket)
+}
+
 // PatchSaved is what a failed job whose change was saved as a patch tells the
 // person, so they can recover the work without paying for the agent again.
 const PatchSaved = "The change is saved as a patch: download it from the job page and apply it with git am."
