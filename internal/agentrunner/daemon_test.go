@@ -1223,6 +1223,26 @@ func TestAStepTerminatedByTheRunnerStopIsInterruptedNotFailed(t *testing.T) {
 	}
 }
 
+// A runner waiting for its steps to finish gets a second signal, which reaches
+// the step's processes too: the step is interrupted, not failed.
+func TestAStepTerminatedWhileTheRunnerDrainsIsInterruptedNotFailed(t *testing.T) {
+	plane := newFakeControlPlane(fixtureRun)
+	started, signalled := make(chan struct{}), make(chan struct{})
+	_, stop := startDaemonWith(t, plane, config.Runner{Slots: 1, DrainTimeout: time.Minute}, executorFunc(func(context.Context, runner.RunRequest) runner.RunResult {
+		close(started)
+		<-signalled
+		return runner.RunResult{State: runner.StateFailed, Error: "green: command exited with status 143"}
+	}))
+	<-started
+	stop()
+	close(signalled)
+	select {
+	case id := <-plane.done:
+		t.Fatalf("run %s was reported complete", id)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
 func TestEndedByStop(t *testing.T) {
 	for _, tc := range []struct {
 		result runner.RunResult
