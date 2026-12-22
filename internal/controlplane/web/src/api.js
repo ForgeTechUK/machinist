@@ -12,7 +12,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   if (response.status === 401) throw new SignedOutError();
   if (!response.ok) {
     const failure = await response.json().catch(() => ({}));
-    throw new Error(failure.error || `Request failed (${response.status})`);
+    throw Object.assign(new Error(failure.error || `Request failed (${response.status})`), { code: failure.code || "" });
   }
   return response.status === 204 ? null : response.json();
 }
