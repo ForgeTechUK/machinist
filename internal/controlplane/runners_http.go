@@ -32,7 +32,12 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request, tokenName string) 
 		return
 	}
 	s.credit.Store(tokenName, runnerCredit{Out: request.Out, Reduced: request.Reduced, Hold: request.Hold})
-	if request.Hold != "" || s.paused.Load() != nil {
+	pause, err := s.store.FleetPause(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if request.Hold != "" || pause != nil {
 		// The runner is not taking work (a full disk), or a person paused the
 		// fleet: leave the runs queued.
 		w.WriteHeader(http.StatusNoContent)
@@ -77,7 +82,12 @@ func (s *Server) listRunners(w http.ResponseWriter, r *http.Request, _ string) {
 		queue.Blocked = s.blocked(runners, specs)
 	}
 	fleet := map[string]any{"runners": runners, "queue": queue}
-	if pause := s.paused.Load(); pause != nil {
+	pause, err := s.store.FleetPause(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if pause != nil {
 		fleet["paused"] = pause.Reason
 		fleet["pause_mode"] = pause.Mode
 	}
@@ -94,24 +104,18 @@ const (
 	pauseSteps = "steps"
 )
 
-// fleetPause is a person's pause of the fleet.
-type fleetPause struct {
-	Reason string `json:"reason"`
-	Mode   string `json:"mode"`
-}
-
 // pauseFleet stops runners being given new runs, so a person can restart them
 // on a new build without cutting a step. In mode "runs" (the default) the
 // runs going carry on to their end; in mode "steps" each stops at the end of
 // the step it is running and its job resumes from the next step after the
-// pause. Queued runs wait either way. The body may say why:
+// pause. Queued runs wait either way, and through a control plane restart. The body may say why:
 // {"reason": "deploy", "mode": "steps"}.
 func (s *Server) pauseFleet(w http.ResponseWriter, r *http.Request, _ string) {
-	var request fleetPause
+	var request tickets.Pause
 	if r.ContentLength != 0 && !decodeJSON(w, r, maxRequestBytes, &request) {
 		return
 	}
-	pause := fleetPause{Reason: strings.TrimSpace(request.Reason), Mode: strings.TrimSpace(request.Mode)}
+	pause := tickets.Pause{Reason: strings.TrimSpace(request.Reason), Mode: strings.TrimSpace(request.Mode)}
 	if pause.Reason == "" {
 		pause.Reason = "paused"
 	}
@@ -123,14 +127,22 @@ func (s *Server) pauseFleet(w http.ResponseWriter, r *http.Request, _ string) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("mode %q: want %q or %q", pause.Mode, pauseRuns, pauseSteps))
 		return
 	}
-	s.paused.Store(&pause)
+	if err := s.store.PauseFleet(r.Context(), pause); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	fmt.Fprintf(s.log, "machinist: fleet paused (%s): %s\n", pause.Mode, pause.Reason)
 	writeJSON(w, http.StatusOK, map[string]any{"paused": pause.Reason, "mode": pause.Mode})
 }
 
 // resumeFleet gives runners new runs again.
-func (s *Server) resumeFleet(w http.ResponseWriter, _ *http.Request, _ string) {
-	if s.paused.Swap(nil) != nil {
+func (s *Server) resumeFleet(w http.ResponseWriter, r *http.Request, _ string) {
+	lifted, err := s.store.ResumeFleet(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if lifted {
 		fmt.Fprintln(s.log, "machinist: fleet resumed")
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -330,7 +342,10 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, tokenName str
 		writeRunError(w, err)
 		return
 	}
-	pause := s.paused.Load()
+	pause, err := s.store.FleetPause(r.Context())
+	if err != nil {
+		fmt.Fprintf(s.log, "machinist: read the fleet's pause: %v\n", err)
+	}
 	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel, Park: pause != nil && pause.Mode == pauseSteps, Turbo: s.turboOn(r.Context())})
 }
 

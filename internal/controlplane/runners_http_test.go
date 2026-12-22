@@ -2,7 +2,9 @@ package controlplane
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +83,27 @@ func TestAPausedFleetGivesNoNewRunsUntilResumed(t *testing.T) {
 	}
 	if response, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, poll); response.StatusCode != http.StatusOK {
 		t.Fatalf("poll after resuming = %d: %s", response.StatusCode, body)
+	}
+}
+
+// On 22 December the deploy that had paused the fleet restarted the control
+// plane, which lifted the pause: the runners took nine jobs in the seconds
+// before they were stopped, and cut them off.
+func TestAFleetPauseSurvivesAControlPlaneRestart(t *testing.T) {
+	f := newFixture(t)
+	operator := f.newToken(t, "alice", tickets.RoleOperator)
+	if response, body := f.call(t, http.MethodPut, "/api/v1/fleet/pause", operator, map[string]string{"reason": "deploy", "mode": "steps"}); response.StatusCode != http.StatusOK {
+		t.Fatalf("pause = %d: %s", response.StatusCode, body)
+	}
+	restarted, err := New(testConfig(), f.store, testFactory(), "v1.2.4", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(restarted.Handler())
+	t.Cleanup(web.Close)
+	f.server, f.http = restarted, web
+	if _, body := f.call(t, http.MethodGet, "/api/v1/runners", f.token, nil); !strings.Contains(string(body), `"pause_mode":"steps"`) || !strings.Contains(string(body), `"paused":"deploy"`) {
+		t.Fatalf("runners after a restart = %s, want the fleet still paused", body)
 	}
 }
 
