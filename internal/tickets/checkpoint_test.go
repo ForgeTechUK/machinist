@@ -378,3 +378,53 @@ func TestACancelledRunDropsItsStepCheckpoint(t *testing.T) {
 		t.Fatal("a cancelled run kept its step checkpoint")
 	}
 }
+
+// On 22 December a deploy cut nine resumed runs off at checkout. Each failed
+// with no state of its own and took its job's checkpoint with it, so the jobs
+// started again from nothing.
+func TestAResumedRunThatFailsAtCheckoutKeepsItsJobsCheckpoint(t *testing.T) {
+	for _, status := range []string{RunFailed, RunTimedOut} {
+		for name, retry := range map[string]func(*Store, string) (Ticket, error){
+			"a person's rerun": func(store *Store, id string) (Ticket, error) {
+				return store.RerunFromStep(t.Context(), id, "alice", "review")
+			},
+			"the doctor's retry from checkout": func(store *Store, id string) (Ticket, error) {
+				return store.DoctorRetry(t.Context(), id, "checkout:cut", "checkout", "again")
+			},
+		} {
+			t.Run(status+" "+name, func(t *testing.T) {
+				store := openStore(t)
+				ticket, _, resumed := setupResumedRun(t, store, "api:cut:"+status+name)
+				if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: resumed.ID, Status: status, FailedStep: "checkout"}, completeTo(StateFailed)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := retry(store, ticket.ID); err != nil {
+					t.Fatal(err)
+				}
+				again := claimRun(t, store, ticket)
+				if again.Run.ResumeFromStep != "review" || again.Run.CheckpointRunID != resumed.ID {
+					t.Fatalf("the next run = %+v, want one resuming from review", again.Run)
+				}
+				if cp, err := store.RunCheckpoint(t.Context(), resumed.ID); err != nil || cp.HeadSHA != "abc123" {
+					t.Fatalf("checkpoint = %+v, err = %v; want the one the cut run was given", cp, err)
+				}
+			})
+		}
+	}
+}
+
+// A run that got past the steps it resumed at has its own newer state, which
+// a failure that could save none falls back to.
+func TestAFailedRunThatSavedNoStateKeepsItsLastStepCheckpoint(t *testing.T) {
+	store := openStore(t)
+	ticket, _, resumed := setupResumedRun(t, store, "api:stateless")
+	if err := store.SaveStepCheckpoint(t.Context(), resumed.ID, &protocol.Checkpoint{FailedStep: "publish", HeadSHA: "def456"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: resumed.ID, Status: RunFailed, FailedStep: "publish"}, completeTo(StateFailed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, cp, err := store.LatestCheckpoint(t.Context(), ticket.ID); err != nil || cp.HeadSHA != "def456" {
+		t.Fatalf("checkpoint = %+v, err = %v; want the state after the last step that finished", cp, err)
+	}
+}
