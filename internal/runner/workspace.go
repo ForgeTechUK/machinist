@@ -253,11 +253,11 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		}
 		if ran {
 			if cp := parkBefore(runDirectory, step.Name); cp != nil {
-				// The fleet is paused for a deploy: stop here, between steps,
+				// The fleet is paused, or the runner is stopping: stop here, between steps,
 				// with the state the last step saved. The control plane treats
 				// a run its runner stopped as interrupted, and its job resumes
 				// from this step once the fleet takes work again.
-				_ = log.appendOutput("stdout", []byte("machinist: the fleet is paused; stopping before "+step.Name+", which the job resumes from\n"))
+				_ = log.appendOutput("stdout", []byte("machinist: the runner is stopping or the fleet is paused; stopping before "+step.Name+", which the job resumes from\n"))
 				output.State = StateCancelled
 				output.FailedStep = step.Name
 				output.Error = "paused before step " + step.Name

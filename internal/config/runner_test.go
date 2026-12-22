@@ -57,7 +57,7 @@ func TestLoadRunnerDefaultsSlotsTokenAndDataDirectory(t *testing.T) {
 
 func TestLoadRunnerDrainAndDiskFloorDefaultsAndOptions(t *testing.T) {
 	runner, _, err := loadRunnerBody(t, "control_plane: http://10.0.0.5:7331\n")
-	if err != nil || runner.DrainTimeout != DefaultDrainTimeout || runner.MinFreeGB != DefaultMinFreeGB {
+	if err != nil || runner.DrainTimeout != NoDrainLimit || runner.MinFreeGB != DefaultMinFreeGB {
 		t.Fatalf("runner = %+v, %v", runner, err)
 	}
 	runner, _, err = loadRunnerBody(t, "control_plane: http://10.0.0.5:7331\ndrain_timeout: 45m\nmin_free_gb: 50\n")

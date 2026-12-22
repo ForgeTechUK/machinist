@@ -15,11 +15,12 @@ EnvironmentFile=/etc/machinist/runner.env
 ExecStart=/usr/local/bin/machinist runner start
 Restart=always
 RestartSec=5s
-# On a stop, SIGTERM goes to the runner alone: it takes no new runs and waits up
-# to drain_timeout (30m by default) for running steps. TimeoutStopSec must be
-# longer than that. Whatever is left then, or after a crash, is killed.
+# On a stop, SIGTERM goes to the runner alone: it takes no new runs, and each
+# run stops at the end of the step it is on. TimeoutStopSec has no limit, so a
+# deploy cuts no step short; set one only above drain_timeout in runner.yaml.
+# Stop a runner now, steps and all, with: systemctl kill -s KILL
 KillMode=mixed
-TimeoutStopSec=35m
+TimeoutStopSec=infinity
 
 [Install]
 WantedBy=multi-user.target

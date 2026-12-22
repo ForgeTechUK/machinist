@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/owainlewis/machinist/internal/dockerguard"
+	"math"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -15,9 +16,10 @@ import (
 const (
 	defaultRunnerData  = StateDir + "/runner"
 	defaultRunnerToken = StateDir + "/runner.token"
-	// DefaultDrainTimeout is how long a stopping runner waits for its running
-	// steps. systemd's TimeoutStopSec must be longer (docs/runners.md).
-	DefaultDrainTimeout = 30 * time.Minute
+	// NoDrainLimit is the default DrainTimeout: a stopping runner waits for its
+	// running steps however long they take, so a deploy cuts none short.
+	// systemd's TimeoutStopSec must be as long (docs/runners.md).
+	NoDrainLimit = time.Duration(math.MaxInt64)
 	// DefaultMinFreeGB is the free space the runner keeps before it claims a run.
 	DefaultMinFreeGB = 20
 )
@@ -66,9 +68,10 @@ type Runner struct {
 	TokenFile     string `yaml:"token_file"`
 	DataDirectory string `yaml:"data_directory"`
 	Slots         int    `yaml:"slots"`
-	// DrainTimeout is how long a runner told to stop (SIGTERM) waits for its
-	// running steps, while it claims no new run. A step still running then is
-	// stopped, and its run resumes from that step on the next start. Default 30m.
+	// DrainTimeout limits how long a runner told to stop (SIGTERM) waits for
+	// its running steps, while it claims no new run. A step still running then
+	// is stopped, and its run resumes from that step on the next start. Default
+	// no limit.
 	DrainTimeout time.Duration `yaml:"drain_timeout"`
 	// MinFreeGB is the free space the data directory's filesystem must have
 	// for the runner to claim a run. Default 20.
@@ -172,7 +175,7 @@ func applyRunnerDefaults(runner Runner) (Runner, error) {
 		return Runner{}, errors.New("drain_timeout must not be negative")
 	}
 	if runner.DrainTimeout == 0 {
-		runner.DrainTimeout = DefaultDrainTimeout
+		runner.DrainTimeout = NoDrainLimit
 	}
 	if runner.MinFreeGB < 0 {
 		return Runner{}, errors.New("min_free_gb must not be negative")
