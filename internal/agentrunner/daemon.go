@@ -64,6 +64,8 @@ type Daemon struct {
 	// stopping reports whether the runner was told to stop, which it was while
 	// it still waits for its steps too. Run sets it before it serves a slot.
 	stopping func() bool
+	// running holds the id of each run going, so a stop can park them all.
+	running sync.Map
 	// drained is set once the drain limit stopped the runs still going.
 	drained atomic.Bool
 	// reduced is set while the runner takes work for config.Reduce.Slots
@@ -167,8 +169,16 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case <-finished:
 		case <-ctx.Done():
 			if d.busy.Load() > 0 {
-				fmt.Fprintf(d.log, "machinist: stopping: waiting up to %s for running steps to finish\n", d.config.DrainTimeout)
+				limit := ""
+				if d.config.DrainTimeout != config.NoDrainLimit {
+					limit = fmt.Sprintf(", for up to %s", d.config.DrainTimeout)
+				}
+				fmt.Fprintf(d.log, "machinist: stopping: each run stops at the end of the step it is on; waiting for those steps%s\n", limit)
 			}
+			d.running.Range(func(id, _ any) bool {
+				d.setPark(id.(string), true)
+				return true
+			})
 			timer := time.NewTimer(d.config.DrainTimeout)
 			defer timer.Stop()
 			select {
@@ -314,6 +324,8 @@ func sleep(ctx context.Context, duration time.Duration) {
 // handle runs one request. Reporting outlives ctx, so a stopping runner still
 // tells the control plane what happened.
 func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
+	d.running.Store(request.RunID, nil)
+	defer d.running.Delete(request.RunID)
 	d.setTurbo(request.Turbo)
 	request.TurboNow = d.turbo.Load
 	runContext, stopRun := context.WithCancel(ctx)
@@ -388,6 +400,11 @@ func (d *Daemon) keepLease(ctx context.Context, runID string, stopRun context.Ca
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// A stopping runner parks its runs even when the control plane is
+			// down too, as in a deploy of both.
+			if d.stopping() {
+				d.setPark(runID, true)
+			}
 			var beat protocol.HeartbeatResponse
 			call, cancel := context.WithTimeout(ctx, callTimeout)
 			err := d.client.Post(call, "/api/v1/runs/"+runID+"/heartbeat", struct{}{}, &beat)
@@ -400,7 +417,7 @@ func (d *Daemon) keepLease(ctx context.Context, runID string, stopRun context.Ca
 			} else if beat.Cancel {
 				stopRun()
 			} else if err == nil {
-				d.setPark(runID, beat.Park)
+				d.setPark(runID, beat.Park || d.stopping())
 				d.setTurbo(beat.Turbo)
 			}
 		}
@@ -558,7 +575,8 @@ func (d *Daemon) setTurbo(on bool) {
 }
 
 // setPark asks the run to stop before its next step, or no longer, as the
-// control plane's heartbeat says (protocol.ParkFile).
+// control plane's heartbeat says or because the runner is stopping
+// (protocol.ParkFile).
 func (d *Daemon) setPark(runID string, park bool) {
 	path := filepath.Join(d.runDirectory(runID), protocol.ParkFile)
 	if !park {

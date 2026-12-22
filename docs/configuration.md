@@ -260,7 +260,7 @@ See [Runners](runners.md) for each type.
 | `token_file` | A file holding this runner's token |
 | `data_directory` | Workspaces and activity, removed after each run |
 | `slots` | How many runs at once |
-| `drain_timeout` | How long a stopping runner waits for running steps before it stops them (default `30m`). See [Stopping a runner](runners.md#stopping-a-runner) |
+| `drain_timeout` | The longest a stopping runner waits for running steps before it stops them (default: no limit). See [Stopping a runner](runners.md#stopping-a-runner) |
 | `min_free_gb` | Free space the runner needs in `data_directory` to take a run (default `20`). See [Low disk](runners.md#low-disk) |
 | `env` | Variables passed from the runner's environment to every step. See [Runners](runners.md#what-steps-can-use) |
 | `login` | Give steps the OS user's home, so a tool can use its login. Local runners only |

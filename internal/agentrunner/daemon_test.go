@@ -1122,6 +1122,47 @@ func TestDrainingDaemonLetsARunningStepFinish(t *testing.T) {
 	}
 }
 
+// A stopping runner asks each run to stop before its next step at once, even
+// with the control plane gone too, and waits for the step with no limit.
+func TestAStoppingRunnerParksItsRunsWithoutTheControlPlane(t *testing.T) {
+	plane := newFakeControlPlane(fixtureRun)
+	server := httptest.NewServer(plane)
+	started, parked := make(chan struct{}), make(chan struct{})
+	daemon := &Daemon{
+		client: NewClient(server.URL, "runner-token"), log: io.Discard, pollInterval: 5 * time.Millisecond,
+		config:            config.Runner{Slots: 1, DrainTimeout: config.NoDrainLimit, DataDirectory: t.TempDir()},
+		heartbeatInterval: time.Hour, eventInterval: time.Hour, retryInterval: time.Millisecond, retryMaxAttempts: 1,
+	}
+	park := filepath.Join(daemon.runDirectory(fixtureRun), protocol.ParkFile)
+	daemon.executor = executorFunc(func(ctx context.Context, _ runner.RunRequest) runner.RunResult {
+		_ = os.MkdirAll(filepath.Dir(park), 0o700)
+		close(started)
+		for ctx.Err() == nil {
+			if _, err := os.Stat(park); err == nil {
+				close(parked)
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return runner.RunResult{State: runner.StateCancelled, FailedStep: "review"}
+	})
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	finished := make(chan struct{})
+	go func() { _ = daemon.Run(ctx); close(finished) }()
+	<-started
+	server.CloseClientConnections()
+	server.Close()
+	stop()
+	for name, reached := range map[string]chan struct{}{"park the run": parked, "stop": finished} {
+		select {
+		case <-reached:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the runner did not %s", name)
+		}
+	}
+}
+
 // A step still running at the drain limit is stopped and not reported, so
 // its lease expires and the run resumes from the last saved state.
 func TestDrainLimitStopsTheStepWithoutFailingTheRun(t *testing.T) {
