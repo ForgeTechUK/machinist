@@ -81,7 +81,12 @@ type Runner struct {
 	// machine's (dockerguard): a run may remove only what it created, and
 	// the runner removes all of it when the run ends.
 	DockerGuard DockerGuard `yaml:"docker_guard"`
-	configDir   string
+	// GitMirrors is a directory where the runner keeps one bare mirror per
+	// repository, fetched before each run and named to its steps in
+	// MACHINIST_GIT_MIRROR, so runs that start together don't each fetch the
+	// full history. Empty keeps no mirror.
+	GitMirrors string `yaml:"git_mirrors"`
+	configDir  string
 }
 
 func LoadRunner(path string) (Runner, error) {
@@ -190,6 +195,12 @@ func applyRunnerDefaults(runner Runner) (Runner, error) {
 	runner.DataDirectory, err = resolveConfigPath(runner.DataDirectory, runner.configDir)
 	if err != nil {
 		return Runner{}, fmt.Errorf("resolve data_directory: %w", err)
+	}
+	if runner.GitMirrors != "" {
+		runner.GitMirrors, err = resolveConfigPath(runner.GitMirrors, runner.configDir)
+		if err != nil {
+			return Runner{}, fmt.Errorf("resolve git_mirrors: %w", err)
+		}
 	}
 	for _, name := range runner.Env {
 		if !environmentName.MatchString(name) {

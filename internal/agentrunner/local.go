@@ -30,6 +30,8 @@ type Local struct {
 	active sync.Map
 	// janitorEvery is how often the janitor looks for ended runs' Docker.
 	janitorEvery time.Duration
+	// mirrors is the runner's local git mirrors; nil when it keeps none.
+	mirrors *mirrors
 }
 
 // NewLocal checks that every variable this runner passes to steps is set.
@@ -37,6 +39,9 @@ type Local struct {
 // token of its own.
 func NewLocal(runnerConfig config.Runner) (*Local, error) {
 	local := &Local{config: runnerConfig, getenv: os.Getenv}
+	if runnerConfig.GitMirrors != "" {
+		local.mirrors = &mirrors{dir: runnerConfig.GitMirrors}
+	}
 	for _, name := range runnerConfig.Env {
 		if local.getenv(name) == "" {
 			return nil, fmt.Errorf("env: %s is not set; export %s, remove it from env in runner.yaml, or set env: [] and login: true in runner.yaml to use a local CLI login", name, name)
@@ -94,6 +99,15 @@ func (l *Local) Execute(ctx context.Context, request runner.RunRequest) runner.R
 	options, err := l.workspaceOptions(request, root)
 	if err != nil {
 		return failure(err)
+	}
+	if l.mirrors != nil {
+		// A mirror that can't be fetched only costs the speed-up.
+		token, _ := runner.RunToken(request, l.getenv("GH_TOKEN"))
+		if path, err := l.mirrors.update(ctx, request.Repository, token); err != nil {
+			fmt.Fprintf(os.Stderr, "machinist: %v\n", err)
+		} else {
+			options.Environment = append(options.Environment, MirrorEnv+"="+path)
+		}
 	}
 	workspace, err := runner.PrepareWorkspace(options)
 	if err != nil {
