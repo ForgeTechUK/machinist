@@ -350,8 +350,8 @@ func TestAgentRunsTheNextChoiceWhenAHarnessIsOutOfCredit(t *testing.T) {
 	if !strings.Contains(stdout.String(), "claude is out of credit until") || !strings.Contains(stdout.String(), "◆ agent review on agy gemini-4-neon-high") {
 		t.Fatalf("stdout:\n%s", stdout.String())
 	}
-	// The reset it gave is years off, so the mark is capped at eight days.
-	if until, out := harness.OutUntil(seatDir, "claude"); !out || until.Before(time.Now().Add(7*24*time.Hour)) || until.After(time.Now().Add(8*24*time.Hour+time.Minute)) {
+	// The reset it gave is years off, so it isn't read as one: an hour.
+	if until, out := harness.OutUntil(seatDir, "claude"); !out || until.Before(time.Now().Add(59*time.Minute)) || until.After(time.Now().Add(61*time.Minute)) {
 		t.Fatalf("claude marked out until %v, %v", until, out)
 	}
 

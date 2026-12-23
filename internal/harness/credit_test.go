@@ -72,11 +72,49 @@ func TestOutOfCreditReadsTheWeeklyLimitAndTheRealReset(t *testing.T) {
 	}
 }
 
-func TestAResetTimeFarOffIsCapped(t *testing.T) {
+func TestATimeNoLimitCouldResetAtIsNotReadAsAReset(t *testing.T) {
 	at := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
 	frozen(t, at)
-	if got, _ := OutOfCredit("agy", "RESOURCE_EXHAUSTED, resets 2027-06-01T00:00:00Z"); !got.Equal(at.Add(maxOut)) {
+	if got, _ := OutOfCredit("agy", "RESOURCE_EXHAUSTED, resets 2027-06-01T00:00:00Z"); !got.Equal(at.Add(defaultOut)) {
 		t.Fatalf("reset = %v", got)
+	}
+}
+
+// On 23 Dec claude was marked out for eight days: the step's own output held
+// a later date than the limit's reset.
+func TestTheResetIsReadFromTheLimitsOwnLines(t *testing.T) {
+	at := time.Date(2026, 12, 23, 4, 48, 51, 0, time.UTC)
+	frozen(t, at)
+	work := "the Change is planned for 2026-12-28T09:00:00Z, its certificate until 2036-01-01T00:00:00Z\n"
+	got, out := OutOfCredit("claude", work+"Hit the seven-day rate limit, resets at 2026-12-26 18:00 UTC\n"+work)
+	if want := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC); !out || !got.Equal(want) {
+		t.Errorf("claude = %v, %v; want %v", got, out, want)
+	}
+	got, out = OutOfCredit("agy", work+"{\n \"status\": \"RESOURCE_EXHAUSTED\",\n \"details\": [\n  {\"retryDelay\": \"5400s\"}\n ]\n}\n"+work)
+	if want := at.Add(90 * time.Minute); !out || !got.Equal(want) {
+		t.Errorf("agy = %v, %v; want %v", got, out, want)
+	}
+}
+
+func TestAMarkIsTriedAgainBeforeALongReset(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 23, 4, 48, 0, 0, time.UTC)
+	frozen(t, at)
+	if err := MarkOut(dir, "claude", at.Add(3*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if until, out := OutUntil(dir, "claude"); !out || !until.Equal(at.Add(recheckAfter)) {
+		t.Fatalf("OutUntil = %v, %v; want the recheck", until, out)
+	}
+	frozen(t, at.Add(recheckAfter))
+	if _, out := OutUntil(dir, "claude"); out {
+		t.Fatal("a step may try claude again")
+	}
+	if err := MarkOut(dir, "claude", at.Add(3*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if until, out := OutUntil(dir, "claude"); !out || !until.Equal(at.Add(2*recheckAfter)) {
+		t.Fatalf("OutUntil = %v, %v; want the next recheck", until, out)
 	}
 }
 
