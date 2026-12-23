@@ -150,6 +150,7 @@ func stepEnvironment(options WorkspaceOptions, control string) ([]string, error)
 		"MACHINIST_BASE_BRANCH="+request.BaseBranch,
 		"MACHINIST_BASE_REF="+protocol.BaseRef(request.BaseBranch),
 		"MACHINIST_DIR="+control,
+		protocol.SaveStepEnv+"="+filepath.Join(control, protocol.SaveStepFile),
 	)
 	if request.ParentTicketID != "" {
 		environment = append(environment, "MACHINIST_PARENT_JOB_ID="+request.ParentTicketID)
@@ -367,7 +368,11 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		stderr := &lastLine{}
 		refreshing, stopRefreshing := context.WithCancel(ctx)
 		go keeper.keepFresh(refreshing)
-		result, err := runStep(ctx, request, step, workspace, dataDirectory, log, deadline, stderr)
+		stepCtx, stopStep := context.WithCancel(ctx)
+		saves := watchStepSaves(stepCtx, stopStep, request, workspace, runDirectory, index, log)
+		result, err := runStep(stepCtx, request, step, workspace, dataDirectory, log, deadline, stderr)
+		stopStep()
+		parked := <-saves
 		stopRefreshing()
 		if result.State == "" {
 			result.State = StateFailed
@@ -376,6 +381,16 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		entry.State = string(result.State)
 		entry.DurationMillis = result.DurationMillis
 		stepUsage(workspace.Control, entry)
+		if parked != nil && result.State == StateCancelled && ctx.Err() == nil {
+			// The runner is stopping, or the fleet is paused, and the step had just saved
+			// its state: its job resumes in this step, from there.
+			entry.Error = "paused where the step last saved its state"
+			output.State = StateCancelled
+			output.FailedStep = step.Name
+			output.Error = "paused in step " + step.Name + ", where it last saved its state"
+			output.Checkpoint = parked
+			break
+		}
 		if result.State != StateSucceeded {
 			output.State = result.State
 			output.FailedStep = step.Name

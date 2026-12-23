@@ -584,6 +584,71 @@ func TestAParkedRunStopsBeforeItsNextStep(t *testing.T) {
 	}
 }
 
+// askToSave is a step's request for a checkpoint part way, and its wait.
+const askToSave = `: > "$MACHINIST_SAVE_STEP"; while [ -e "$MACHINIST_SAVE_STEP" ]; do sleep 0.05; done; `
+
+// A long step saves its state part way, so a run interrupted after that
+// resumes in the step with the work it had saved, and none it hadn't.
+func TestAStepSavesItsStatePartWay(t *testing.T) {
+	bare := initBareRemote(t)
+	data := t.TempDir()
+	request := stepsRequest(
+		Step{Name: "checkout", Run: checkoutScript(bare)},
+		Step{Name: "revise", Run: `printf 'one\n' > "$MACHINIST_DIR/batches.md"; printf 'fixed\n' > one.txt; git add one.txt; git commit -qm one
+` + askToSave + `printf 'two\n' >> "$MACHINIST_DIR/batches.md"; exit 143`},
+		Step{Name: "publish", Run: `printf 'Published.\n' > "$MACHINIST_DIR/result.md"`},
+	)
+	if got := RunSteps(t.Context(), request, prepare(t, request), data); got.State != StateFailed {
+		t.Fatalf("run = %+v", got)
+	}
+	cp, err := ReadStepCheckpoint(filepath.Join(data, "runs", request.RunID))
+	if err != nil || cp == nil || cp.FailedStep != "revise" || cp.ControlFiles["batches.md"] != "one\n" {
+		t.Fatalf("step checkpoint = %+v, err = %v; want revise's state after its first batch", cp, err)
+	}
+	if _, kept := cp.ControlFiles[protocol.SaveStepFile]; kept {
+		t.Fatal("the checkpoint keeps the request for it")
+	}
+	resume := stepsRequest(
+		Step{Name: "checkout", Run: checkoutScript(bare)},
+		Step{Name: "revise", Run: `grep -q one "$MACHINIST_DIR/batches.md"; grep -q fixed one.txt`},
+		Step{Name: "publish", Run: `printf 'Published.\n' > "$MACHINIST_DIR/result.md"`},
+	)
+	resume.ResumeFromStep, resume.Checkpoint = cp.FailedStep, cp
+	if got := RunSteps(t.Context(), resume, prepare(t, resume), t.TempDir()); got.State != StateSucceeded {
+		t.Fatalf("resumed run = %+v", got)
+	}
+}
+
+// A paused fleet doesn't wait for a long step's end: it stops one that has
+// just saved its state, and the job resumes in it from there.
+func TestAParkedRunStopsAStepThatHasSavedItsState(t *testing.T) {
+	bare := initBareRemote(t)
+	data := t.TempDir()
+	request := stepsRequest(
+		Step{Name: "checkout", Run: checkoutScript(bare)},
+		Step{Name: "revise", Run: `printf 'one\n' > "$MACHINIST_DIR/batches.md"
+: > "` + filepath.Join(data, "runs", testRunID, protocol.ParkFile) + `"
+` + askToSave + `printf 'two\n' >> "$MACHINIST_DIR/batches.md"`},
+		Step{Name: "publish", Run: `printf 'Published.\n' > "$MACHINIST_DIR/result.md"`},
+	)
+	got := RunSteps(t.Context(), request, prepare(t, request), data)
+	if got.State != StateCancelled || got.FailedStep != "revise" || got.Stages[2].State != protocol.StageSkipped {
+		t.Fatalf("run = %+v, want cancelled in revise", got)
+	}
+	if got.Checkpoint == nil || got.Checkpoint.FailedStep != "revise" || got.Checkpoint.ControlFiles["batches.md"] != "one\n" {
+		t.Fatalf("checkpoint = %+v, want the state revise saved", got.Checkpoint)
+	}
+}
+
+// A step that asks when nothing can be saved (there is no earlier step to
+// go back to) still goes on.
+func TestAStepThatCantBeSavedGoesOn(t *testing.T) {
+	request := stepsRequest(Step{Name: "one", Run: askToSave + `printf 'Done.\n' > "$MACHINIST_DIR/result.md"`})
+	if got := RunSteps(t.Context(), request, prepare(t, request), t.TempDir()); got.State != StateSucceeded {
+		t.Fatalf("run = %+v", got)
+	}
+}
+
 // A run is never parked before its first step, even when asked to before it
 // starts: it has no state of its own yet. It parks after that step.
 func TestAParkedRunStillRunsItsFirstStep(t *testing.T) {

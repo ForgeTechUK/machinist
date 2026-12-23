@@ -627,6 +627,68 @@ func saveStepCheckpoint(request RunRequest, workspace Workspace, runDirectory st
 	}
 }
 
+// saveStepInterval is how often a running step's request for a checkpoint
+// (protocol.SaveStepFile) is looked for.
+const saveStepInterval = 500 * time.Millisecond
+
+// watchStepSaves takes a checkpoint each time the step at index asks for one
+// (protocol.SaveStepFile), naming that step to resume from, until ctx ends.
+// The step waits while it is taken, so nothing changes under it. If the run
+// has been asked to park (protocol.ParkFile), it then stops the step there.
+// The channel gives, once, the checkpoint it stopped the step at, or nil.
+func watchStepSaves(ctx context.Context, stopStep context.CancelFunc, request RunRequest, workspace Workspace, runDirectory string, index int, log *eventLog) <-chan *protocol.Checkpoint {
+	done := make(chan *protocol.Checkpoint, 1)
+	asked := filepath.Join(workspace.Control, protocol.SaveStepFile)
+	_ = os.Remove(asked) // a step cut off while it waited
+	step := request.Steps[index].Name
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(saveStepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			if _, err := os.Stat(asked); err != nil {
+				continue
+			}
+			cp := saveInStep(request, workspace, runDirectory, index, log)
+			if _, err := os.Stat(filepath.Join(runDirectory, protocol.ParkFile)); err == nil && cp != nil {
+				_ = log.appendOutput("stdout", []byte("machinist: this runner has been asked to stop its runs; stopping "+step+" where it saved its state, which the job resumes from\n"))
+				done <- cp
+				stopStep()
+				return
+			}
+			_ = os.Remove(asked)
+		}
+	}()
+	return done
+}
+
+// saveInStep keeps the state of the step at index part way, as
+// saveStepCheckpoint does between steps, and returns it: nil when it
+// couldn't be saved, which the run's output says.
+func saveInStep(request RunRequest, workspace Workspace, runDirectory string, index int, log *eventLog) *protocol.Checkpoint {
+	step := request.Steps[index].Name
+	if !canCheckpointStep(request.Steps, index) {
+		return nil
+	}
+	cp, err := captureCheckpoint(workspace, request.Branch, request.BaseBranch, step)
+	if err == nil {
+		err = writeStepCheckpoint(filepath.Join(runDirectory, protocol.StepCheckpointFile), cp)
+	}
+	if err != nil {
+		_ = log.append("checkpoint.failed", "", step+": "+err.Error())
+		_ = log.appendOutput("stderr", []byte("machinist: the state part way through "+step+
+			" wasn't saved, so an interrupted run would resume from an earlier one: "+err.Error()+"\n"))
+		return nil
+	}
+	_ = log.appendOutput("stdout", []byte("machinist: saved the state part way through "+step+"\n"))
+	return cp
+}
+
 func writeStepCheckpoint(path string, cp *protocol.Checkpoint) error {
 	body, err := json.Marshal(cp)
 	if err != nil {

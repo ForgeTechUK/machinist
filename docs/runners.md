@@ -236,7 +236,9 @@ runner that asks for work again comes back.
 
 A runner told to stop (`SIGTERM`, as from `systemctl restart machinist-runner`) takes no new runs.
 Each run it is doing stops at the end of the step it is on, with the state that step saved, and its
-job resumes from the next step, on this runner once it is back or on another. The runner exits when
+job resumes from the next step, on this runner once it is back or on another. A long step that saves
+its state part way ([factory.md](factory.md#saving-a-long-step-part-way)) stops at its next save, and
+its job resumes there. The runner exits when
 the last of those steps ends, however long that takes, so a restart or a deploy cuts no step short.
 This needs nothing from the control plane, which may be restarting too.
 
@@ -257,7 +259,7 @@ that time, so update it.
 For a limit, set `drain_timeout` in `runner.yaml`, below `TimeoutStopSec`. To stop at once, run
 `systemctl kill -s KILL machinist-runner`. A step stopped either way counts as no failure and runs no
 `on_failure` hook: the run's lease expires and the job starts again from that step, with the state
-the last finished step saved.
+the job last saved.
 
 ### Pausing the fleet for a deploy
 
@@ -276,8 +278,10 @@ happens to the runs already going:
   publish, so this can take hours.
 - `steps`: each finishes the step it is running and then stops, with the state that step saved.
   The heartbeat tells the runner to park it. Its job stays working and resumes from the next step
-  once the pause is lifted. The fleet is idle as soon as the longest current step ends. A run
-  whose last step couldn't save its state, and a run's first step, go on as in `runs`.
+  once the pause is lifted. The fleet is idle as soon as the longest current step ends. A long step
+  that saves its state part way ([factory.md](factory.md#saving-a-long-step-part-way)) stops at its
+  next save instead, and its job resumes in that step. A run whose last step couldn't save its state, and a
+  run's first step, go on as in `runs`.
 
 `GET /api/v1/runners` shows `"paused"` with the reason and `"pause_mode"`. Restart each runner once
 it is idle, then resume. Both calls need a full operator token. The pause is kept in the database, so
