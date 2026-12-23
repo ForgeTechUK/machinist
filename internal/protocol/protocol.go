@@ -105,7 +105,18 @@ type TriggerRequest struct {
 // and a run interrupted later resumes from the step it names.
 const StepCheckpointFile = "step-checkpoint.json"
 
-// ParkFile, in a run's directory, asks the run to stop before its next step.
+// SaveStepFile, in the control directory, is how a long step asks for a
+// checkpoint part way: it writes the file and waits until Machinist has
+// taken it away. A run interrupted later resumes in that step, from there.
+// SaveStepEnv holds its path. The name starts with a dot, so a checkpoint
+// never keeps it.
+const (
+	SaveStepFile = ".save-step"
+	SaveStepEnv  = "MACHINIST_SAVE_STEP"
+)
+
+// ParkFile, in a run's directory, asks the run to stop before its next step,
+// or in a step that has just asked for a checkpoint (SaveStepFile).
 // The runner writes it while the control plane's heartbeat says park, and
 // removes it when it no longer does.
 const ParkFile = "park"

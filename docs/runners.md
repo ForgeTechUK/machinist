@@ -261,7 +261,9 @@ happens to the runs already going:
   publish, so this can take hours.
 - `steps`: each finishes the step it is running and then stops, with the state that step saved.
   The heartbeat tells the runner to park it. Its job stays working and resumes from the next step
-  once the pause is lifted. The fleet is idle as soon as the longest current step ends. A run
+  once the pause is lifted. The fleet is idle as soon as the longest current step ends. A long step
+  that saves its state part way ([factory.md](factory.md#saving-a-long-step-part-way)) stops at its
+  next save instead, and its job resumes in that step. A run
   whose last step couldn't save its state, and a run's first step, go on as in `runs`.
 
 `GET /api/v1/runners` shows `"paused"` with the reason and `"pause_mode"`. Restart each runner once

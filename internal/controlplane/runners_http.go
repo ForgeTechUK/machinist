@@ -103,7 +103,8 @@ type fleetPause struct {
 // pauseFleet stops runners being given new runs, so a person can restart them
 // on a new build without cutting a step. In mode "runs" (the default) the
 // runs going carry on to their end; in mode "steps" each stops at the end of
-// the step it is running and its job resumes from the next step after the
+// the step it is running, or where that step next saves its state
+// (protocol.SaveStepFile), and its job resumes from there after the
 // pause. Queued runs wait either way. The body may say why:
 // {"reason": "deploy", "mode": "steps"}.
 func (s *Server) pauseFleet(w http.ResponseWriter, r *http.Request, _ string) {

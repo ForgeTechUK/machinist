@@ -825,6 +825,25 @@ it with `git am`, then push it yourself, without running the agent again. Any st
 When any step fails, the job's result is the step's error and the last line the step wrote
 to stderr.
 
+### Saving a long step part way
+
+Machinist saves a run's state after each step, so a run whose runner is restarted or lost
+resumes at the start of the step that was going. A step that works for hours can save its state
+part way: it writes the file `$MACHINIST_SAVE_STEP` names and waits until the file is gone.
+Machinist takes a checkpoint while the step waits (its commits, uncommitted changes and
+`$MACHINIST_DIR`), then removes the file.
+
+```sh
+: > "$MACHINIST_SAVE_STEP"
+while [ -e "$MACHINIST_SAVE_STEP" ]; do sleep 1; done
+```
+
+A run interrupted after that starts the same step again with the state it saved, so the step must
+record what it has done in `$MACHINIST_DIR` and skip it the second time. If the state can't be
+saved, the job's log says why and the step goes on. Ask only between pieces of work, with nothing
+else writing. While the fleet is paused in `steps` mode, the run stops at the save and resumes
+there after the pause. An older runner doesn't set the variable, so a step should check for it.
+
 ### Prompts and scripts
 
 Every run carries the factory's `agents/`, `prompts/` and `scripts/` to the runner, so they
@@ -869,6 +888,7 @@ Step names are letters, digits, hyphens and underscores, and are unique in a pip
 | `MACHINIST_JOB_ID` | The job's ID |
 | `MACHINIST_PRESET` | The pipeline's name |
 | `MACHINIST_DIR` | The control directory, outside the workspace |
+| `MACHINIST_SAVE_STEP` | The file a long step writes to save its state part way ([below](#saving-a-long-step-part-way)) |
 | `MACHINIST_INPUT_<NAME>` | Value of each declared pipeline input (`<NAME>` upper-cased), such as `MACHINIST_INPUT_ENVIRONMENT` |
 | `MACHINIST_PARENT_JOB_ID` | The parent job's ID, when the job was started by a `trigger` step or `on_merge` |
 | `MACHINIST_MERGE_SHA` | The merge commit SHA landed on the base branch, when the job was started by `on_merge` |
