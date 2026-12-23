@@ -21,9 +21,15 @@ import (
 // time.
 const defaultOut = time.Hour
 
-// maxOut caps a reset time read from a message, so a misread never takes a
-// harness out for days.
+// maxOut is further off than any limit resets (the longest is weekly): a time
+// past it isn't a reset time, so it is not read as one.
 const maxOut = 8 * 24 * time.Hour
+
+// recheckAfter is how long a mark is believed. Credit can come back before
+// the reset (a bought top-up, a changed plan), and a message can be misread,
+// so after this a step tries the harness again, and marks it out afresh if
+// it is.
+const recheckAfter = 3 * time.Hour
 
 // now is the clock, replaced in tests.
 var now = time.Now
@@ -64,6 +70,7 @@ var (
 	// "resets 11pm", "resets at 3am", "resets 23:00": a clock time, never
 	// the start of a date.
 	resetClock    = regexp.MustCompile(`(?i)resets?(?: at)?\s+(\d{1,2})(?::(\d{2})|\s*(am|pm))(?:\s*(\(?UTC\)?))?\b`)
+	resetWord     = regexp.MustCompile(`(?i)reset|retry|try again`)
 	harnessMarker = regexp.MustCompile(`^[a-z0-9_-]+$`)
 )
 
@@ -72,29 +79,55 @@ var months = map[string]time.Month{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may"
 // OutOfCredit reports whether text, what a harness printed, says it is out of
 // credit, and until when.
 func OutOfCredit(harnessName, text string) (time.Time, bool) {
-	matched := false
-	for _, pattern := range creditPatterns[harnessName] {
-		if pattern.MatchString(text) {
-			matched = true
-			break
-		}
-	}
-	if !matched {
+	if !saysOut(harnessName, text) {
 		return time.Time{}, false
 	}
-	return resetTime(text), true
+	return resetTime(limitLines(harnessName, text)), true
+}
+
+// limitLines are the lines of text that can name the reset: those that say
+// the harness is out of credit, and those just after one that speak of a
+// reset or a retry, as agy's error spread over several lines does. A step's
+// other output is left out, since it may hold any date (a test's, or a
+// certificate's).
+func limitLines(harnessName, text string) string {
+	const near = 20
+	var kept []string
+	last := -near - 1
+	for i, line := range strings.Split(text, "\n") {
+		switch {
+		case saysOut(harnessName, line):
+			last = i
+		case i-last > near || !resetWord.MatchString(line):
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if len(kept) == 0 {
+		return text // a message broken across lines
+	}
+	return strings.Join(kept, "\n")
+}
+
+func saysOut(harnessName, text string) bool {
+	for _, pattern := range creditPatterns[harnessName] {
+		if pattern.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 // resetTime reads when the limit resets from the message: the latest of the
 // reset times it names, since a message can carry a short retry hint beside
 // the real reset (agy's "Resets in 47h46m" beside a retry delay), or log
-// timestamps from before it. With none in the future it gives defaultOut from
-// now, and it never goes past maxOut.
+// timestamps from before it. With none between now and maxOut it gives
+// defaultOut from now.
 func resetTime(text string) time.Time {
 	at := now()
 	var until time.Time
 	consider := func(t time.Time) {
-		if t.After(at) && t.After(until) {
+		if t.After(at) && t.After(until) && t.Sub(at) <= maxOut {
 			until = t
 		}
 	}
@@ -167,9 +200,6 @@ func resetTime(text string) time.Time {
 	}
 	if until.IsZero() {
 		return at.Add(defaultOut)
-	}
-	if until.Sub(at) > maxOut {
-		return at.Add(maxOut)
 	}
 	return until
 }
@@ -269,7 +299,8 @@ func (a Agent) CreditPool() string {
 }
 
 // MarkOut records that the credit pool (Agent.CreditPool) is out of credit
-// until then, for every step on the machine.
+// until then, for every step on the machine: the file holds that time and
+// when the mark was made.
 func MarkOut(dir, harnessName string, until time.Time) error {
 	if !harnessMarker.MatchString(harnessName) {
 		return nil
@@ -282,7 +313,7 @@ func MarkOut(dir, harnessName string, until time.Time) error {
 	if err != nil {
 		return err
 	}
-	_, writeErr := temp.WriteString(until.UTC().Format(time.RFC3339) + "\n")
+	_, writeErr := temp.WriteString(until.UTC().Format(time.RFC3339) + "\n" + now().UTC().Format(time.RFC3339) + "\n")
 	closeErr := temp.Close()
 	if writeErr != nil || closeErr != nil {
 		_ = os.Remove(temp.Name())
@@ -295,7 +326,9 @@ func MarkOut(dir, harnessName string, until time.Time) error {
 	return os.Rename(temp.Name(), filepath.Join(out, harnessName))
 }
 
-// OutUntil reports when the credit pool's credit comes back, if it is out now.
+// OutUntil reports when a step may try the credit pool again, if it is out
+// now: when its credit comes back, or recheckAfter the mark was made if that
+// is sooner.
 func OutUntil(dir, harnessName string) (time.Time, bool) {
 	if !harnessMarker.MatchString(harnessName) {
 		return time.Time{}, false
@@ -304,15 +337,21 @@ func OutUntil(dir, harnessName string) (time.Time, bool) {
 	if err != nil {
 		return time.Time{}, false
 	}
-	until, err := time.Parse(time.RFC3339, strings.TrimSpace(string(body)))
-	if err != nil || !until.After(now()) {
+	resetText, markedText, _ := strings.Cut(strings.TrimSpace(string(body)), "\n")
+	until, err := time.Parse(time.RFC3339, resetText)
+	if err != nil {
 		return time.Time{}, false
 	}
-	return until, true
+	if marked, err := time.Parse(time.RFC3339, markedText); err == nil {
+		if recheck := marked.Add(recheckAfter); recheck.Before(until) {
+			until = recheck
+		}
+	}
+	return until, until.After(now())
 }
 
-// OutNow lists every harness that is out of credit now, with when it comes
-// back.
+// OutNow lists every harness that is out of credit now, with when a step may
+// try it again.
 func OutNow(dir string) map[string]time.Time {
 	entries, err := os.ReadDir(creditDir(dir))
 	if err != nil {
