@@ -473,38 +473,60 @@ export function resumableStep(state, latestRun, presetSteps = []) {
 }
 
 // RunAgain starts the pipeline again from its first step, or resumes from a
-// failed step when a saved checkpoint is available.
+// failed step when a saved checkpoint is available. A job that would only fail
+// the same way is refused until something has changed, so it then asks what has:
+// the note goes to every agent step of the next run.
 function RunAgain({ ticketID, fromStep = "", onDone, onSignedOut }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [unchanged, setUnchanged] = useState("");
+  const [note, setNote] = useState("");
+  const needsNote = Boolean(unchanged) && !note.trim();
   async function rerun(step = "") {
     setBusy(step ? "resume" : "full");
     setError("");
     try {
-      const options = step ? { method: "POST", body: { from_step: step } } : { method: "POST" };
-      await api(`/api/v1/tickets/${encodeURIComponent(ticketID)}/rerun`, options);
+      const body = { ...(step && { from_step: step }), ...(note.trim() && { note: note.trim() }) };
+      await api(`/api/v1/tickets/${encodeURIComponent(ticketID)}/rerun`, { method: "POST", ...(Object.keys(body).length > 0 && { body }) });
+      setUnchanged("");
+      setNote("");
       await onDone?.();
     } catch (failure) {
       if (failure instanceof SignedOutError) {
         onSignedOut?.();
         return;
       }
-      setError(failure.message);
+      if (failure.code === "nothing_changed") setUnchanged(failure.message);
+      else setError(failure.message);
     } finally {
       setBusy("");
     }
   }
   return <div className="run-again">
     <div className="run-again-buttons">
-      {fromStep && <Button variant="default" size="sm" onClick={() => rerun(fromStep)} disabled={Boolean(busy)} aria-busy={busy === "resume" || undefined}>
+      {fromStep && <Button variant="default" size="sm" onClick={() => rerun(fromStep)} disabled={Boolean(busy) || needsNote} aria-busy={busy === "resume" || undefined}>
         {busy === "resume" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
         {busy === "resume" ? "Starting" : `Retry from ${fromStep}`}
       </Button>}
-      <Button variant="outline" size="sm" onClick={() => rerun("")} disabled={Boolean(busy)} aria-busy={busy === "full" || undefined}>
+      <Button variant="outline" size="sm" onClick={() => rerun("")} disabled={Boolean(busy) || needsNote} aria-busy={busy === "full" || undefined}>
         {busy === "full" ? <LoaderCircle className="size-3.5 state-working" aria-hidden="true" /> : <RotateCcw className="size-3.5" aria-hidden="true" />}
         {busy === "full" ? "Starting" : "Run again"}
       </Button>
     </div>
+    {unchanged && <div className="run-again-note">
+      <p className="prose" id="run-again-why" role="status">{unchanged}</p>
+      <input
+        type="text"
+        className="field-control"
+        value={note}
+        onChange={event => setNote(event.target.value)}
+        placeholder="What has changed?"
+        aria-label="What has changed"
+        aria-describedby="run-again-why"
+        disabled={Boolean(busy)}
+        autoFocus
+      />
+    </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </div>;
 }

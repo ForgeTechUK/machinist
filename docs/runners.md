@@ -234,20 +234,37 @@ runner that asks for work again comes back.
 
 ## Stopping a runner
 
-A runner told to stop (`SIGTERM`, as from `systemctl restart machinist-runner`) takes no new
-runs and waits for the steps it is running, up to `drain_timeout` in `runner.yaml` (default
-`30m`). A step still running then is stopped and not reported, so it counts as no failure and
-runs no `on_failure` hook. The run's lease expires and the job starts again from that step,
-with the state the last finished step saved.
+A runner told to stop (`SIGTERM`, as from `systemctl restart machinist-runner`) takes no new runs.
+Each run it is doing stops at the end of the step it is on, with the state that step saved, and its
+job resumes from the next step, on this runner once it is back or on another. A long step that saves
+its state part way ([factory.md](factory.md#saving-a-long-step-part-way)) stops at its next save, and
+its job resumes there. The runner exits when
+the last of those steps ends, however long that takes, so a restart or a deploy cuts no step short.
+This needs nothing from the control plane, which may be restarting too.
 
-Give systemd longer than the drain: the packaged unit sets `KillMode=mixed`, so only the runner
-gets the `SIGTERM`, and `TimeoutStopSec=35m`. If you raise `drain_timeout`, raise `TimeoutStopSec`
-above it.
+A run's first step, and one whose last step couldn't save its state, has nowhere to resume from, so
+that run goes on to its next saved step.
+
+An agent can take hours over a step, so don't wait on the command:
+
+```sh
+systemctl restart --no-block machinist-runner
+journalctl -fu machinist-runner
+```
+
+The packaged unit sets `KillMode=mixed`, so only the runner gets the `SIGTERM`, and
+`TimeoutStopSec=infinity`. An installed unit with a shorter `TimeoutStopSec` still cuts steps at
+that time, so update it.
+
+For a limit, set `drain_timeout` in `runner.yaml`, below `TimeoutStopSec`. To stop at once, run
+`systemctl kill -s KILL machinist-runner`. A step stopped either way counts as no failure and runs no
+`on_failure` hook: the run's lease expires and the job starts again from that step, with the state
+the job last saved.
 
 ### Pausing the fleet for a deploy
 
-A runner always has steps going, so a restart rarely finds it idle, and a long step would be cut
-at `drain_timeout`. Instead, pause the fleet on the control plane:
+Restarting one runner leaves the others taking work. To bring every runner to a stop first, or to
+keep work back while you check a new build, pause the fleet on the control plane:
 
 ```sh
 curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"reason":"deploy","mode":"steps"}' $URL/api/v1/fleet/pause
@@ -263,12 +280,12 @@ happens to the runs already going:
   The heartbeat tells the runner to park it. Its job stays working and resumes from the next step
   once the pause is lifted. The fleet is idle as soon as the longest current step ends. A long step
   that saves its state part way ([factory.md](factory.md#saving-a-long-step-part-way)) stops at its
-  next save instead, and its job resumes in that step. A run
-  whose last step couldn't save its state, and a run's first step, go on as in `runs`.
+  next save instead, and its job resumes in that step. A run whose last step couldn't save its state, and a
+  run's first step, go on as in `runs`.
 
 `GET /api/v1/runners` shows `"paused"` with the reason and `"pause_mode"`. Restart each runner once
-it is idle, then resume. Both calls need a full operator token. The pause is kept in memory, so a
-control plane restart lifts it. Parking needs a runner built with it. An older runner treats a
+it is idle, then resume. Both calls need a full operator token. The pause is kept in the database, so
+it outlasts a control plane restart. Parking needs a runner built with it. An older runner treats a
 `steps` pause as `runs`.
 
 ### Turbo mode

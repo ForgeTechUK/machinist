@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +103,10 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 		}
 		fmt.Fprintln(options.stdout, harness.AgentStartLine(chosen))
 		tail := &harness.Tail{}
-		code, err := harness.RunTail(command.Context(), chosen.Format(), argv, strings.NewReader(stdin), options.stdout, options.stderr, usagePath, tail)
+		stdout := harness.NewLockedWriter(options.stdout)
+		quiet := harness.WatchQuiet(chosen.Name, stdout)
+		code, err := harness.RunTail(command.Context(), chosen.Format(), argv, strings.NewReader(stdin), stdout, options.stderr, usagePath, io.MultiWriter(tail, quiet))
+		quiet.Stop()
 		fmt.Fprintln(options.stdout, harness.AgentEndLine)
 		seat.Release()
 		if err != nil {

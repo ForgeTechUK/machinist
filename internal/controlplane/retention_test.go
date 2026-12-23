@@ -62,7 +62,7 @@ func seedPrunableAndActiveJobs(t *testing.T, store *tickets.Store, base time.Tim
 	if err != nil || claim1 == nil {
 		t.Fatalf("ClaimRun old = (%+v, %v)", claim1, err)
 	}
-	if _, err := store.IngestRunEvents(ctx, claim1.Run.ID, []json.RawMessage{
+	if _, _, err := store.IngestRunEvents(ctx, claim1.Run.ID, []json.RawMessage{
 		json.RawMessage(`{"sequence":1,"time":"2026-10-01T10:00:00Z","type":"step.started","message":"name=work"}`),
 	}); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func seedPrunableAndActiveJobs(t *testing.T, store *tickets.Store, base time.Tim
 	if err != nil || claim2 == nil {
 		t.Fatalf("ClaimRun wait = (%+v, %v)", claim2, err)
 	}
-	if _, err := store.IngestRunEvents(ctx, claim2.Run.ID, []json.RawMessage{
+	if _, _, err := store.IngestRunEvents(ctx, claim2.Run.ID, []json.RawMessage{
 		json.RawMessage(`{"sequence":1,"time":"2026-10-01T10:00:00Z","type":"step.started","message":"name=spec"}`),
 	}); err != nil {
 		t.Fatal(err)

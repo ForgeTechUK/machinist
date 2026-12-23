@@ -201,6 +201,7 @@ CREATE TABLE IF NOT EXISTS leader_leases (
   holder_id TEXT NOT NULL,
   lease_expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fleet_pause (name TEXT PRIMARY KEY, reason TEXT NOT NULL, mode TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS automations (
   name TEXT PRIMARY KEY,
   repo TEXT NOT NULL,
@@ -309,6 +310,9 @@ type Ticket struct {
 	ParentTicketID string `json:"parent_ticket_id,omitempty"`
 	// MergeSHA is the merge commit SHA passed to a child job triggered on_merge.
 	MergeSHA string `json:"merge_sha,omitempty"`
+	// QuietSince is set only on the ticket a notification is about: since when
+	// its running agent has printed nothing. RunnerJob has the current value.
+	QuietSince *time.Time `json:"-"`
 }
 
 // Gate is the persisted approval-gate state and decision history on a ticket.
@@ -590,7 +594,7 @@ func openSQLite(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = addColumns(db, "run_progress", "agent TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err = addColumns(db, "run_progress", "agent TEXT NOT NULL DEFAULT ''", "quiet_since TEXT"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -2219,7 +2223,9 @@ func (s *Store) DoctorRetry(ctx context.Context, ticketID, signature, fromStep, 
 		// Another retry of this job was recorded meanwhile.
 		return Ticket{}, ErrDoctorRetrySpent
 	}
-	fromStep = strings.TrimSpace(fromStep)
+	if fromStep, err = s.pastCheckout(ctx, ticketID, strings.TrimSpace(fromStep)); err != nil {
+		return Ticket{}, err
+	}
 	if fromStep != "" {
 		ticket, err = s.replyAs(ctx, ticketID, "doctor", "", []Comment{{Body: note}}, fromStep, nil)
 		if !errors.Is(err, ErrNoCheckpoint) {
@@ -2227,6 +2233,27 @@ func (s *Store) DoctorRetry(ctx context.Context, ticketID, signature, fromStep, 
 		}
 	}
 	return s.replyAs(ctx, ticketID, "doctor", "", []Comment{{Body: note}}, "", nil)
+}
+
+// pastCheckout is the step a retry of the step that failed resumes from. A
+// resumed run that failed before the step it was to resume from (at checkout)
+// has only the state it was given, so its retry starts where it was to.
+func (s *Store) pastCheckout(ctx context.Context, ticketID, fromStep string) (string, error) {
+	runID, cp, err := s.LatestCheckpoint(ctx, ticketID)
+	if errors.Is(err, ErrNoCheckpoint) {
+		return fromStep, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	run, err := s.Run(ctx, runID)
+	if err != nil {
+		return "", err
+	}
+	if run.ResumeFromStep != "" && fromStep == run.FailedStep && cp.FailedStep != run.FailedStep {
+		return run.ResumeFromStep, nil
+	}
+	return fromStep, nil
 }
 
 // repipe is the pipeline a rerun moves its ticket onto.
@@ -2850,6 +2877,19 @@ func resumeFromRunCheckpoint(ctx context.Context, q querier, ticketID, runID str
 	return err
 }
 
+// inheritCheckpoint gives a failed run that saved no state the checkpoint it
+// was resuming from, so its job can still be run again from there. Without
+// it, a resumed run that failed at checkout, before it restored anything,
+// cost its job every step that had finished.
+func inheritCheckpoint(ctx context.Context, q querier, run Run) error {
+	if run.CheckpointRunID == "" {
+		return nil
+	}
+	_, err := q.ExecContext(ctx, `UPDATE run_checkpoints SET run=? WHERE run=? AND NOT EXISTS (SELECT 1 FROM run_checkpoints own WHERE own.run=?)`,
+		run.ID, run.CheckpointRunID, run.ID)
+	return err
+}
+
 // SaveStepCheckpoint keeps the state a running run saved after a step that
 // succeeded, replacing the one before it. If the run is interrupted, its
 // job resumes from the step the checkpoint names.
@@ -2951,14 +2991,21 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 		// the completion's own checkpoint, or by the run having ended. A run
 		// whose runner stopped it keeps it, as one that lost its lease does,
 		// so its job resumes from the step after the last one that finished.
+		// So does one that failed and could save no state of its own.
 		interrupted := isTurn && status == RunInterrupted
-		if !interrupted || completion.Checkpoint != nil {
+		stateless := isTurn && (status == RunFailed || status == RunTimedOut) && completion.Checkpoint == nil
+		if !interrupted && !stateless || completion.Checkpoint != nil {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM run_checkpoints WHERE run=?`, run.ID); err != nil {
 				return err
 			}
 		}
 		if completion.Checkpoint != nil && !run.CancelRequested {
 			if err = insertRunCheckpoint(ctx, tx, run.ID, completion.Checkpoint); err != nil {
+				return err
+			}
+		}
+		if stateless {
+			if err = inheritCheckpoint(ctx, tx, run); err != nil {
 				return err
 			}
 		}
@@ -3027,13 +3074,13 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 }
 
 // IngestRunEvents stores a run's activity in order and returns the highest
-// stored sequence. Repeats of stored events are accepted.
-func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json.RawMessage) (int64, error) {
+// stored sequence. Repeats of stored events are accepted. quiet says these
+// events flagged the run's agent as having printed nothing for hours.
+func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json.RawMessage) (cursor int64, quiet bool, err error) {
 	if len(events) > protocol.MaxRunEventBatch {
-		return 0, errors.New("event batch too large")
+		return 0, false, errors.New("event batch too large")
 	}
-	var cursor int64
-	err := s.inTx(ctx, func(tx querier) error {
+	err = s.inTx(ctx, func(tx querier) error {
 		run, err := s.loadRunForUpdate(ctx, tx, runID)
 		if err != nil {
 			return err
@@ -3048,6 +3095,7 @@ func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json
 		if err != nil {
 			return err
 		}
+		before := now.quietSince
 		for _, raw := range events {
 			var event protocol.RunEvent
 			if len(raw) > 128<<10 || json.Unmarshal(raw, &event) != nil || event.Sequence < 1 || event.Type == "" {
@@ -3077,9 +3125,10 @@ func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json
 			cursor = event.Sequence
 			now.note(event)
 		}
+		quiet = now.quietSince != "" && now.quietSince != before
 		return saveProgress(ctx, tx, runID, now)
 	})
-	return cursor, err
+	return cursor, quiet && err == nil, err
 }
 
 // RunEvents returns one page of a run's activity after a cursor.

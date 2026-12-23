@@ -1245,6 +1245,29 @@ func (e *Engine) notifyIfNeeded(ticket tickets.Ticket) {
 	e.Notify.Notify(ticket)
 }
 
+// FlagQuiet tells someone that a run's agent has printed nothing for hours. The
+// run goes on: a person decides whether it is stuck. The flag itself is kept
+// with the run's progress, so failing to send this loses only the message.
+func (e *Engine) FlagQuiet(ctx context.Context, runID string) {
+	if e.Notify == nil {
+		return
+	}
+	run, err := e.Store.Run(ctx, runID)
+	if err != nil {
+		return
+	}
+	ticket, err := e.Store.Ticket(ctx, run.TicketID)
+	if err != nil {
+		return
+	}
+	progress, err := e.Store.RunProgress(ctx, runID)
+	if err != nil || progress.QuietSince == nil {
+		return
+	}
+	ticket.QuietSince = progress.QuietSince
+	e.Notify.Notify(ticket)
+}
+
 // PatchSaved is what a failed job whose change was saved as a patch tells the
 // person, so they can recover the work without paying for the agent again.
 const PatchSaved = "The change is saved as a patch: download it from the job page and apply it with git am."
@@ -1361,7 +1384,7 @@ func decide(status string, report *protocol.Report, reason string, pr *PR) ticke
 		transition.State = tickets.StateFailed
 		if report != nil {
 			transition.Report = report.Outcome + ": " + report.Summary
-			transition.Message = report.Summary
+			transition.Message = failureMessage(reason, report.Summary)
 			return transition
 		}
 		if reason == "" {
@@ -1409,6 +1432,21 @@ func decide(status string, report *protocol.Report, reason string, pr *PR) ticke
 		transition.State, transition.Message = tickets.StateFailed, report.Summary
 	}
 	return transition
+}
+
+// failureMessage says why a run failed: the step's own error first, then the
+// notes the step left in result.md. The notes are an agent's account of its
+// work, often written before the check that failed, so they never stand in for
+// the error.
+func failureMessage(reason, notes string) string {
+	reason, notes = strings.TrimSpace(reason), strings.TrimSpace(notes)
+	if reason == "" || strings.Contains(notes, reason) {
+		return notes
+	}
+	if notes == "" {
+		return sentence(reason)
+	}
+	return sentence(reason) + "\n\nThe step's notes:\n\n" + notes
 }
 
 // HasAll says whether have holds every name in want.

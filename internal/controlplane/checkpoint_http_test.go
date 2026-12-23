@@ -113,35 +113,56 @@ func TestRerunFromStepHTTP(t *testing.T) {
 		t.Fatalf("run2 = %+v", run2)
 	}
 
-	// Complete run2 as failed WITHOUT a checkpoint (e.g. checkout failed).
-	if resp, body := f.call(t, http.MethodPost, "/api/v1/runs/"+run2.RunID+"/complete", f.token, protocol.Completion{
-		State:      tickets.RunFailed,
-		Error:      "step checkout: exit 1",
-		FailedStep: "checkout",
-	}); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("complete run2 status = %d: %s", resp.StatusCode, body)
+	// A run that fails at checkout saves no checkpoint of its own.
+	failAtCheckout := func(runID string) {
+		t.Helper()
+		if resp, body := f.call(t, http.MethodPost, "/api/v1/runs/"+runID+"/complete", f.token, protocol.Completion{
+			State:      tickets.RunFailed,
+			Error:      "step checkout: exit 1",
+			FailedStep: "checkout",
+		}); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("complete %s status = %d: %s", runID, resp.StatusCode, body)
+		}
 	}
+	assign := func() *runner.RunRequest {
+		t.Helper()
+		if err := f.server.engine.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		run, err := f.server.engine.Assign(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false)
+		if err != nil || run == nil {
+			t.Fatalf("run = %+v, err = %v", run, err)
+		}
+		return run
+	}
+	failAtCheckout(run2.RunID)
 
-	// Asking for from_step when no checkpoint exists returns 400.
+	// It keeps the one it was resuming from, so from_step still works.
 	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, map[string]string{"from_step": "review"})
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "checkpoint") {
-		t.Fatalf("expected 400 without checkpoint, got %d: %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rerun from_step after a failed checkout = %d: %s", resp.StatusCode, body)
 	}
+	run3 := assign()
+	if run3.ResumeFromStep != "review" || run3.Checkpoint == nil || string(run3.Checkpoint.Patch) != "patch-data" {
+		t.Fatalf("run3 = %+v, want the checkpoint run2 was given", run3)
+	}
+	failAtCheckout(run3.RunID)
 
 	// Calling POST /rerun with NO body preserves full-from-start rerun behavior.
 	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, nil)
 	if resp.StatusCode != http.StatusOK || decodeTicket(t, body).State != tickets.StateWorking {
 		t.Fatalf("full rerun status = %d: %s", resp.StatusCode, body)
 	}
-	if err := f.server.engine.Tick(t.Context()); err != nil {
-		t.Fatal(err)
+
+	// A run from the start that fails at checkout has no checkpoint at all.
+	run4 := assign()
+	if run4.ResumeFromStep != "" || run4.Checkpoint != nil {
+		t.Fatalf("run4 = %+v, want a run from the start", run4)
 	}
-	run3, err := f.server.engine.Assign(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false)
-	if err != nil || run3 == nil {
-		t.Fatalf("run3 = %+v, err = %v", run3, err)
-	}
-	if run3.ResumeFromStep != "" || run3.Checkpoint != nil {
-		t.Fatalf("expected full rerun without resume state, got %+v", run3)
+	failAtCheckout(run4.RunID)
+	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, map[string]string{"from_step": "review"})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "checkpoint") {
+		t.Fatalf("expected 400 without checkpoint, got %d: %s", resp.StatusCode, body)
 	}
 }
 

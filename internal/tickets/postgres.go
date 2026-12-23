@@ -398,6 +398,18 @@ var postgresMigrations = []postgresMigration{
 			`CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL)`,
 		},
 	},
+	{
+		version: 18,
+		statements: []string{
+			`CREATE TABLE IF NOT EXISTS fleet_pause (name TEXT PRIMARY KEY, reason TEXT NOT NULL, mode TEXT NOT NULL)`,
+		},
+	},
+	{
+		version: 19,
+		statements: []string{
+			`ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS quiet_since TEXT`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {

@@ -656,7 +656,7 @@ func watchStepSaves(ctx context.Context, stopStep context.CancelFunc, request Ru
 			}
 			cp := saveInStep(request, workspace, runDirectory, index, log)
 			if _, err := os.Stat(filepath.Join(runDirectory, protocol.ParkFile)); err == nil && cp != nil {
-				_ = log.appendOutput("stdout", []byte("machinist: the fleet is paused; stopping "+step+" where it saved its state, which the job resumes from\n"))
+				_ = log.appendOutput("stdout", []byte("machinist: this runner has been asked to stop its runs; stopping "+step+" where it saved its state, which the job resumes from\n"))
 				done <- cp
 				stopStep()
 				return

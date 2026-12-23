@@ -21,6 +21,11 @@ test("a running job shows its step, how long it has run and what it is doing", {
   assert.match(board, /<li class="board-card" data-state="running">/, "the running card is marked so it can show it is live");
   assert.match(board, /<span class="board-dot" data-column="running" aria-hidden="true"><\/span>Running/);
 
+  assert.doesNotMatch(board, /No progress for/);
+  const flagged = renderToStaticMarkup(React.createElement(JobsPage, { tickets: [ticket], runners: [{ name: "runner-1", jobs: [{ ...job, quiet_since: minutesAgo(200) }] }], loaded: true }));
+  assert.match(flagged, /class="board-card-quiet"[^>]*>.*No progress for 3h 20m<\/span>/);
+  assert.match(flagged, /data-state="running"/, "a flagged job still runs");
+
   const quiet = renderToStaticMarkup(React.createElement(JobsPage, { tickets: [ticket], runners: [{ name: "runner-1", jobs: [{ ...job, step: "", action: "" }] }], loaded: true }));
   assert.doesNotMatch(quiet, /board-card-now/, "a job with no progress yet shows none");
 });

@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/owainlewis/machinist/internal/factory"
+	"github.com/owainlewis/machinist/internal/harness"
 	"github.com/owainlewis/machinist/internal/protocol"
 	"github.com/owainlewis/machinist/internal/runner"
 	"github.com/owainlewis/machinist/internal/ship"
@@ -183,6 +185,35 @@ func TestWebhookOmitsLinkWithoutPublicURL(t *testing.T) {
 	}
 	if posts[0].Payload.TicketID != ticket.ID || posts[0].Payload.State != tickets.StatePRReady {
 		t.Fatalf("payload = %+v", posts[0].Payload)
+	}
+}
+
+func TestWebhookFlagsAQuietAgentAndLeavesItRunning(t *testing.T) {
+	spy := newWebhookSpy(t, http.StatusOK)
+	notifier := NewWebhookNotifier(spy.server.URL, "https://machinist.example.com", io.Discard)
+	e := newEngine(t)
+	e.Notify = notifier
+	ticket := newPrivateTicket(t, e, "Revise it")
+	run := assignRun(t, e)
+	e.FlagQuiet(t.Context(), run.RunID)
+	notifier.Wait()
+	if posts := spy.snapshot(); len(posts) != 0 {
+		t.Fatalf("notified for an agent that isn't quiet: %+v", posts)
+	}
+	line := harness.AgentStartLine(harness.Agent{Name: "revise", Harness: "pi"}) + "\n" +
+		harness.QuietLine("revise", time.Date(2026, 12, 22, 9, 5, 0, 0, time.UTC)) + "\n"
+	body, _ := json.Marshal(protocol.RunEvent{Sequence: 1, Type: "process.output", Stream: "stdout", Encoding: "base64", Data: base64.StdEncoding.EncodeToString([]byte(line))})
+	if _, quiet, err := e.Store.IngestRunEvents(t.Context(), run.RunID, []json.RawMessage{body}); err != nil || !quiet {
+		t.Fatalf("quiet = %v, %v", quiet, err)
+	}
+	e.FlagQuiet(t.Context(), run.RunID)
+	notifier.Wait()
+	posts := spy.snapshot()
+	if len(posts) != 1 || !strings.Contains(posts[0].Payload.Text, "no progress since 09:05 UTC on 22 December: Revise it") {
+		t.Fatalf("posts = %+v", posts)
+	}
+	if got, err := e.Store.Ticket(t.Context(), ticket.ID); err != nil || got.State != tickets.StateWorking {
+		t.Fatalf("the flag changed the job: %+v, %v", got.State, err)
 	}
 }
 

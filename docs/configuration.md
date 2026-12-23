@@ -116,7 +116,7 @@ github:
 | `github_issues.in_progress_label` | Optional label added while Machinist is actively working on an issue and removed when the job returns, fails, or finishes |
 | `github_issues.poll_seconds` | How often Machinist polls GitHub Issues, in seconds. Minimum `10`, defaults to `60` |
 | `linear.*` | Start jobs from Linear issues. Off unless `linear.projects` or `linear.teams` is set. See [Linear](linear.md) |
-| `notify.webhook` | Optional HTTP or HTTPS URL (overridden by `NOTIFY_WEBHOOK_URL`) that gets one JSON `POST` when a job pauses at an approval gate (`waiting`), needs a person on a pull request, or fails. Sends a Slack-compatible `text` field plus `ticket_id`, `title`, `repo`, `state`, `created_by`, and `url` (when `server.public_url` is set). Gate alerts include the pipeline's static `gate.message` and job URL; `gate.details`, prompts, and agent output are never sent |
+| `notify.webhook` | Optional HTTP or HTTPS URL (overridden by `NOTIFY_WEBHOOK_URL`) that gets one JSON `POST` when a job pauses at an approval gate (`waiting`), needs a person on a pull request, fails, or has a running agent that has printed nothing for 3 hours. Sends a Slack-compatible `text` field plus `ticket_id`, `title`, `repo`, `state`, `created_by`, and `url` (when `server.public_url` is set). Gate alerts include the pipeline's static `gate.message` and job URL; `gate.details`, prompts, and agent output are never sent |
 
 ### Reloading without a restart
 
@@ -260,7 +260,7 @@ See [Runners](runners.md) for each type.
 | `token_file` | A file holding this runner's token |
 | `data_directory` | Workspaces and activity, removed after each run |
 | `slots` | How many runs at once |
-| `drain_timeout` | How long a stopping runner waits for running steps before it stops them (default `30m`). See [Stopping a runner](runners.md#stopping-a-runner) |
+| `drain_timeout` | The longest a stopping runner waits for running steps before it stops them (default: no limit). See [Stopping a runner](runners.md#stopping-a-runner) |
 | `min_free_gb` | Free space the runner needs in `data_directory` to take a run (default `20`). See [Low disk](runners.md#low-disk) |
 | `env` | Variables passed from the runner's environment to every step. See [Runners](runners.md#what-steps-can-use) |
 | `login` | Give steps the OS user's home, so a tool can use its login. Local runners only |

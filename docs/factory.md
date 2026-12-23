@@ -97,6 +97,11 @@ minutes unless the step sets one, is stopped and the job fails saying so. So a h
 frees its runner slot. An agent prints a line for each message and action, so only a single
 tool call that long stays quiet; give such a step a longer `idle_timeout`.
 
+A step script that prints heartbeats while its agent works never goes silent, so Machinist also
+watches the agent itself. When it has printed nothing for 3 hours, the job's card says so and
+`notify.webhook` gets one message. Nothing is stopped: a long build is work too, and a person can
+tell which it is from the last thing the agent did.
+
 A hard limit is still there when a step or pipeline needs one, such as a deploy script:
 
 ```yaml
@@ -637,17 +642,19 @@ counting the harness each step actually chose.
 When a harness stops because its subscription or quota ran out (Claude Code's
 usage or weekly limit, or Gemini's `RESOURCE_EXHAUSTED` and "individual quota
 reached" through `agy`), `machinist agent` doesn't fail the step. It marks the
-harness out until the reset time the message gives (the latest one it names,
-such as "resets Dec 12, 6pm (UTC)" or a retry delay; an hour when it gives
-none, eight days at most) in `out/<harness>` under `MACHINIST_SEAT_DIR`, and
+harness out until the reset time the message gives (the latest one its own
+lines name, such as "resets Dec 12, 6pm (UTC)" or a retry delay; an hour when
+they give none within eight days) in `out/<harness>` under `MACHINIST_SEAT_DIR`, and
 runs the step again on the agent's next choice, in the same workspace with a
 fresh conversation. Every step on the machine then skips that harness until it
-resets. Any other failure still fails the step.
+resets, or for three hours if that is sooner: credit can come back early (a
+top-up, a changed plan), so the next step tries it, and marks it out again if
+it is still out. Any other failure still fails the step.
 
 When every choice an agent has is out and the first is back within ten
 minutes, the step waits for it. When it is out for longer, the step parks the
 job: it exits with status 75 and an error saying `out of model credit until`
-the time the first choice is back. The control plane doesn't fail the job.
+the time the first choice is back or may be tried again. The control plane doesn't fail the job.
 It waits at a model-credit gate (Waiting for credit, in Queued on the board),
 which never times out and doesn't count against the job's timeout, and
 resumes the job from that step's checkpoint once credit is due back. If credit
@@ -841,8 +848,9 @@ while [ -e "$MACHINIST_SAVE_STEP" ]; do sleep 1; done
 A run interrupted after that starts the same step again with the state it saved, so the step must
 record what it has done in `$MACHINIST_DIR` and skip it the second time. If the state can't be
 saved, the job's log says why and the step goes on. Ask only between pieces of work, with nothing
-else writing. While the fleet is paused in `steps` mode, the run stops at the save and resumes
-there after the pause. An older runner doesn't set the variable, so a step should check for it.
+else writing. While the runner is stopping, or the fleet is paused in `steps` mode, the run stops at
+the save and resumes there afterwards. An older runner doesn't set the variable, so a step should
+check for it.
 
 ### Prompts and scripts
 
@@ -911,7 +919,7 @@ so a commit never picks them up. Each file must be a regular file of at most 64 
 
 | File | Effect |
 | --- | --- |
-| `result.md` | When every step passes, its text is the job's result. Without it the result is "Every step passed." |
+| `result.md` | When every step passes, its text is the job's result. Without it the result is "Every step passed." When a step fails, text it wrote there follows the step's error in the job's message. |
 
 Steps run headless and nothing can answer a question mid-step (use a [`gate:` step](#approval-gates)
 when a job should pause between steps for human approval). `prompts/rules.md` tells the agent to
