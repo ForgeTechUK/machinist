@@ -446,6 +446,7 @@ func TestCommitChecksReadsCheckRunsAndStatuses(t *testing.T) {
 		{"name": "docs", "status": "completed", "conclusion": "skipped"},
 		{"name": "e2e", "status": "in_progress"},
 		{"name": "flaky", "status": "completed", "conclusion": "timed_out"},
+		{"name": "stopped", "status": "completed", "conclusion": "cancelled"},
 	})
 	github.SetStatuses([]map[string]any{
 		{"context": "deploy/preview", "state": "pending"},
@@ -460,13 +461,18 @@ func TestCommitChecksReadsCheckRunsAndStatuses(t *testing.T) {
 	for _, check := range checks {
 		got[check.Name] = check.State
 	}
-	want := map[string]string{"test": CheckPassed, "lint": CheckFailed, "docs": CheckPassed, "e2e": CheckPending, "flaky": CheckFailed, "deploy/preview": CheckPending, "license": CheckPassed, "legacy-ci": CheckFailed}
+	want := map[string]string{"test": CheckPassed, "lint": CheckFailed, "docs": CheckPassed, "e2e": CheckPending, "flaky": CheckFailed, "stopped": CheckFailed, "deploy/preview": CheckPending, "license": CheckPassed, "legacy-ci": CheckFailed}
 	if len(got) != len(want) {
 		t.Fatalf("checks = %+v", checks)
 	}
 	for name, state := range want {
 		if got[name] != state {
 			t.Fatalf("%s = %q, want %q (checks %+v)", name, got[name], state, checks)
+		}
+	}
+	for _, check := range checks {
+		if check.Cancelled != (check.Name == "stopped") {
+			t.Fatalf("%s cancelled = %t", check.Name, check.Cancelled)
 		}
 	}
 	if checks[0].Link != "https://ci.example.test/1" {

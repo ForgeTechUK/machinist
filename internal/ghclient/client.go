@@ -538,11 +538,13 @@ func (c *Client) BranchHead(ctx context.Context, repository, branch string) (str
 
 // CommitCheck is one CI result on a commit: a check run, such as a GitHub
 // Actions job, or a commit status. State is CheckPassed, CheckFailed or
-// CheckPending.
+// CheckPending. A cancelled run counts as failed, and Cancelled says so: it
+// never got to judge the commit.
 type CommitCheck struct {
-	Name  string `json:"name"`
-	State string `json:"state"`
-	Link  string `json:"link,omitempty"`
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+	Link      string `json:"link,omitempty"`
 }
 
 // CommitChecks lists every check run and commit status on a commit, the
@@ -572,7 +574,10 @@ func (c *Client) CommitChecks(ctx context.Context, repository, sha string) ([]Co
 	checks := []CommitCheck{}
 	for _, page := range pages {
 		for _, run := range page.CheckRuns {
-			checks = append(checks, CommitCheck{Name: run.Name, State: checkRunState(run.Status, run.Conclusion), Link: run.HTMLURL})
+			checks = append(checks, CommitCheck{
+				Name: run.Name, State: checkRunState(run.Status, run.Conclusion),
+				Cancelled: run.Conclusion == "cancelled", Link: run.HTMLURL,
+			})
 		}
 	}
 	output, err = c.run(ctx, repository, "read commit statuses", nil, "api", "--method", "GET", "repos/"+repository+"/commits/"+sha+"/status")

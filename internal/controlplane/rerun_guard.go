@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/owainlewis/machinist/internal/ghclient"
 	"github.com/owainlewis/machinist/internal/tickets"
 )
 
@@ -17,7 +19,7 @@ import (
 // failure was, which the pipeline's on_failure hook says in its note:
 //
 //   - the machine's, or model credit: time passes, so it always may;
-//   - main's: once main's CI is green;
+//   - main's: unless a check on main's newest commit has failed;
 //   - the factory's, the work's or a person's: once a newer factory was
 //     installed after the failed run started, as a run keeps the factory it
 //     started with.
@@ -74,7 +76,7 @@ func (s *Server) checkRerun(ctx context.Context, id, note string) error {
 	switch owner {
 	case "main":
 		if s.mainStillRed(ctx, ticket) {
-			return &nothingChangedError{"Main's CI isn't green yet, so this job would fail on it again."}
+			return &nothingChangedError{"Main's CI is still red, so this job would fail on it again."}
 		}
 		return nil
 	case "factory", "work", "person":
@@ -117,8 +119,11 @@ func (s *Server) factoryChangedSince(at time.Time) bool {
 	return err == nil && finished.After(at)
 }
 
-// mainStillRed reads the CI of the branch the job targets. An answer GitHub
-// doesn't give is no reason to hold the job.
+// mainStillRed says whether a check has failed on the newest commit of the
+// branch the job targets. One still queued or cancelled says nothing against
+// that commit: a busy main always has some, often of workflows that are no
+// part of its CI, and the pipeline's intake looks at main again. An answer
+// GitHub doesn't give is no reason to hold the job.
 func (s *Server) mainStillRed(ctx context.Context, ticket tickets.Ticket) bool {
 	if s.factoryCI.reader == nil {
 		return false
@@ -132,11 +137,12 @@ func (s *Server) mainStillRed(ctx context.Context, ticket tickets.Ticket) bool {
 		return false
 	}
 	checks, err := s.factoryCI.reader.CommitChecks(ctx, ticket.Repo, sha)
-	if err != nil || len(checks) == 0 {
+	if err != nil {
 		return false
 	}
-	_, _, green := judgeCI(checks)
-	return !green
+	return slices.ContainsFunc(checks, func(check ghclient.CommitCheck) bool {
+		return check.State == ghclient.CheckFailed && !check.Cancelled
+	})
 }
 
 // writeRerunError answers a refused rerun, marking one that only needs a note.
