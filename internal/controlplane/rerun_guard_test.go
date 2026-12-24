@@ -38,8 +38,9 @@ func (f *fixture) failJob(t *testing.T, id, doctor string) tickets.Ticket {
 }
 
 type fakeMain struct {
-	state string
-	err   error
+	state  string
+	others []ghclient.CommitCheck
+	err    error
 }
 
 func (m fakeMain) BranchHead(context.Context, string, string) (string, error) {
@@ -47,7 +48,7 @@ func (m fakeMain) BranchHead(context.Context, string, string) (string, error) {
 }
 
 func (m fakeMain) CommitChecks(context.Context, string, string) ([]ghclient.CommitCheck, error) {
-	return []ghclient.CommitCheck{{Name: "ci", State: m.state}}, nil
+	return append([]ghclient.CommitCheck{{Name: "ci", State: m.state}}, m.others...), nil
 }
 
 func TestAFailedJobRunsAgainOnlyOnceSomethingChanged(t *testing.T) {
@@ -64,8 +65,11 @@ func TestAFailedJobRunsAgainOnlyOnceSomethingChanged(t *testing.T) {
 		{"a note from before owners", `{"cause":"work"}`, green, "Nothing has changed"},
 		{"the machine", `{"owner":"machine"}`, green, ""},
 		{"credit", `{"owner":"credit"}`, green, ""},
-		{"a red main", `{"owner":"main"}`, red, "Main's CI isn't green yet"},
+		{"a red main", `{"owner":"main"}`, red, "Main's CI is still red"},
 		{"a main that is green again", `{"owner":"main"}`, green, ""},
+		{"a main with a check still queued", `{"owner":"main"}`, fakeMain{state: ghclient.CheckPassed, others: []ghclient.CommitCheck{{Name: "board", State: ghclient.CheckPending}}}, ""},
+		{"a main with a cancelled check", `{"owner":"main"}`, fakeMain{state: ghclient.CheckPassed, others: []ghclient.CommitCheck{{Name: "board", State: ghclient.CheckFailed, Cancelled: true}}}, ""},
+		{"a red main with a check still queued", `{"owner":"main"}`, fakeMain{state: ghclient.CheckFailed, others: []ghclient.CommitCheck{{Name: "board", State: ghclient.CheckPending}}}, "Main's CI is still red"},
 		{"a main GitHub can't show", `{"owner":"main"}`, fakeMain{state: ghclient.CheckFailed, err: errors.New("502")}, ""},
 		{"no note at all", "", green, ""},
 	} {
