@@ -854,6 +854,13 @@ func TestPostgresMigrationV19FlagsAQuietAgent(t *testing.T) {
 	}
 }
 
+func TestPostgresMigrationV20KeepsDecisions(t *testing.T) {
+	last := postgresMigrationAt(t, 20)
+	if !strings.Contains(strings.Join(last.statements, "\n"), `CREATE TABLE IF NOT EXISTS decisions`) {
+		t.Fatalf("postgres migration v20 = %+v", last)
+	}
+}
+
 // postgresMigrationAt finds a migration by its version, so adding one doesn't
 // break the tests of the others.
 func postgresMigrationAt(t *testing.T, version int) postgresMigration {

@@ -4,7 +4,7 @@ import { settingsHref } from "./routes.js";
 import { defaultSettingsPage, visibleSettingsPages } from "./settings.js";
 import { factoryUpdates, missingSteps } from "./setup.js";
 import { OverviewPage, ProjectsPage } from "./setup-page.jsx";
-import { GitHubPage, LinearPage, PipelinesPage, TokensPage } from "./settings-pages.jsx";
+import { AnswersPage, GitHubPage, LinearPage, PipelinesPage, TokensPage } from "./settings-pages.jsx";
 import { AccountPage, TeamPage } from "./team-pages.jsx";
 
 const pages = {
@@ -14,6 +14,7 @@ const pages = {
   linear: LinearPage,
   tokens: TokensPage,
   team: TeamPage,
+  answers: AnswersPage,
   pipelines: PipelinesPage,
   account: AccountPage,
 };

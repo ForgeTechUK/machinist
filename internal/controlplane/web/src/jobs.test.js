@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardColumns, isSentBack, queueAsk, queueOk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, issueRef, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { failedColumn, jobAsk, decisionLabel, boardColumns, isSentBack, queueAsk, queueOk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, issueRef, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -499,4 +499,14 @@ test("a job's issue number comes from the job or its link", () => {
   assert.equal(issueRef({ source_url: "https://linear.app/team/issue/ENG-158/fix" }), "ENG-158");
   assert.equal(issueRef({ source_url: "https://github.com/o/r/pull/12" }), "");
   assert.equal(issueRef({ source: "schedule" }), "");
+});
+
+test("a proposal needs you even while the merge queue has the pull request", () => {
+  const ticket = { state: "failed", pr_number: 4, pr_state: "open", pr_labels: ["queue:done"] };
+  assert.equal(failedColumn(ticket), "merge_queue");
+  const ask = { id: "a", kind: "proposal", title: "Release a test?" };
+  assert.equal(failedColumn({ ...ticket, ask }), "needs_you");
+  assert.equal(failedColumn({ ...ticket, pr_state: "merged", ask }), "done");
+  assert.equal(jobAsk({ state: "working", ask }), null);
+  assert.equal(decisionLabel({ decision: "approved", under_id: "d_1" }), "Approved as before:");
 });
