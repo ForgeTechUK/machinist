@@ -410,6 +410,17 @@ var postgresMigrations = []postgresMigration{
 			`ALTER TABLE run_progress ADD COLUMN IF NOT EXISTS quiet_since TEXT`,
 		},
 	},
+	{
+		version: 20,
+		statements: []string{
+			`CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, repo TEXT NOT NULL, decision TEXT NOT NULL, title TEXT NOT NULL,
+  commands TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL, decided_at TEXT NOT NULL,
+  class TEXT NOT NULL DEFAULT '', class_label TEXT NOT NULL DEFAULT '', standing INTEGER NOT NULL DEFAULT 0, under_id TEXT NOT NULL DEFAULT '',
+  overruled_check TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '')`,
+			`CREATE INDEX IF NOT EXISTS decisions_ticket ON decisions(ticket_id, decided_at)`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {

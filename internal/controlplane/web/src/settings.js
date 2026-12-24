@@ -8,11 +8,12 @@ export const settingsPages = [
   ["linear", "Linear"],
   ["tokens", "Tokens"],
   ["team", "Team"],
+  ["answers", "Standing answers"],
   ["pipelines", "Pipelines and agents"],
   ["account", "My Account"],
 ];
 
-const adminOnlySettings = new Set(["overview", "projects", "github", "linear", "tokens", "team"]);
+const adminOnlySettings = new Set(["overview", "projects", "github", "linear", "tokens", "team", "answers"]);
 
 // visibleSettingsPages filters Settings tabs by RBAC role.
 export function visibleSettingsPages(role = "admin") {

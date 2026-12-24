@@ -28,7 +28,19 @@ type doctorNote struct {
 		Title     string `json:"title"`
 		Body      string `json:"body"`
 		Why       string `json:"why"`
+		// Check and Data say what an overrule sets aside, and its proof.
+		Check string          `json:"check"`
+		Data  json.RawMessage `json:"data"`
+		// Bug is a factory bug to file beside a retry or an overrule.
+		Bug *factoryBug `json:"bug"`
 	} `json:"action"`
+}
+
+// factoryBug is a bug of the pipeline's own, known by its signature.
+type factoryBug struct {
+	Signature string `json:"signature"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
 }
 
 // The doctor actions Machinist carries out. Any other kind is the hook's own
@@ -40,11 +52,20 @@ const (
 	// DoctorAsk leaves the job to a person, with a question. Machinist turns
 	// an action it would not carry out into one.
 	DoctorAsk = "ask"
+	// DoctorPropose puts a step to a person to approve or reject. The job
+	// waits in Needs you until they do, unless an earlier approval stands for
+	// the same kind of step.
+	DoctorPropose = "propose"
+	// DoctorOverrule sets one bookkeeping check aside and runs the job on.
+	// Machinist keeps the overrule, and the check reads it from there and
+	// proves it before it counts. Each check is overruled once per job.
+	DoctorOverrule = "overrule"
 )
 
 // applyDoctor keeps what a failed run's on_failure hook said, then does what
 // it asked when Machinist may: run the job again (within MaxDoctorRetries,
-// never the same failure twice) or start a factory fix job. What Machinist
+// never the same failure twice), set a bookkeeping check aside, put a proposal
+// to a person, or start a factory fix job. What Machinist
 // did, or why not, goes in the note as "outcome", for the job page.
 func (e *Engine) applyDoctor(ctx context.Context, ticket tickets.Ticket, raw json.RawMessage) {
 	var fields map[string]json.RawMessage
@@ -69,6 +90,9 @@ func (e *Engine) applyDoctor(ctx context.Context, ticket tickets.Ticket, raw jso
 		if tickets.FreeDoctorRetry(note.Action.Signature) {
 			retried = "Retried: the failure was not the job's own, so it does not count toward the doctor's retries."
 		}
+		if filed := e.fileBeside(ctx, ticket, note); filed != "" {
+			comment += " " + filed
+		}
 		// The note goes on the ticket first: a retry clears it.
 		e.keepDoctor(ctx, ticket.ID, fields, retried)
 		if _, err := e.Store.DoctorRetry(ctx, ticket.ID, note.Action.Signature, from, comment); err != nil {
@@ -84,10 +108,98 @@ func (e *Engine) applyDoctor(ctx context.Context, ticket tickets.Ticket, raw jso
 		}
 		fmt.Fprintf(e.Log, "machinist: the doctor retried job %s\n", ticket.ID)
 		return
+	case DoctorOverrule:
+		var done bool
+		if outcome, done = e.overrule(ctx, ticket, note); done {
+			return
+		}
+		askPerson(fields, "The doctor asked to set aside the check that stopped this job, but Machinist did not. Decide what it needs instead.")
+	case DoctorPropose:
+		if outcome = e.propose(ctx, ticket, fields); outcome == "" {
+			return
+		}
 	case DoctorFactoryBug:
-		outcome = e.fileFactoryBug(ctx, ticket, note)
+		outcome = e.fileFactoryBug(ctx, ticket, factoryBug{Signature: note.Action.Signature, Title: note.Action.Title, Body: note.Action.Body})
 	}
 	e.keepDoctor(ctx, ticket.ID, fields, outcome)
+}
+
+// overrule keeps the doctor's overrule of one check and runs the job on from
+// the step that failed. It says why not when the job already had one for the
+// check, or could not run again.
+func (e *Engine) overrule(ctx context.Context, ticket tickets.Ticket, note doctorNote) (string, bool) {
+	check, why := strings.TrimSpace(note.Action.Check), strings.TrimSpace(note.Action.Why)
+	if check == "" || why == "" || !json.Valid(note.Action.Data) {
+		return "Not overruled: the doctor gave no check, reason or proof.", false
+	}
+	kept, err := e.Store.AddDecision(ctx, tickets.Decision{
+		TicketID: ticket.ID, Decision: tickets.DecisionOverruled, Title: strings.TrimSpace(note.Action.Title), Reason: why, By: "doctor", Check: check, Data: note.Action.Data,
+	})
+	if err != nil {
+		return "Not overruled: " + err.Error() + ".", false
+	}
+	comment := fmt.Sprintf("The doctor overruled the check %s: %s.", check, strings.TrimSuffix(why, "."))
+	if filed := e.fileBeside(ctx, ticket, note); filed != "" {
+		comment += " " + filed
+	}
+	if _, err := e.Store.ResumeAsked(ctx, ticket.ID, "doctor", "", note.Action.From, comment); err != nil {
+		if dropErr := e.Store.DropDecision(ctx, kept.ID); dropErr != nil {
+			fmt.Fprintf(e.Log, "machinist: take back the doctor's overrule on job %s: %v\n", ticket.ID, dropErr)
+		}
+		return "Not overruled: " + err.Error() + ".", false
+	}
+	fmt.Fprintf(e.Log, "machinist: the doctor overruled %s on job %s\n", check, ticket.ID)
+	return "", true
+}
+
+// propose keeps the doctor's proposal for a person. When an approval already
+// stands for its class, the job runs on under that instead, and propose
+// returns "". An unreadable proposal becomes a plain question.
+func (e *Engine) propose(ctx context.Context, ticket tickets.Ticket, fields map[string]json.RawMessage) string {
+	fields["needs_you"], _ = json.Marshal(true)
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return "Not proposed: " + err.Error()
+	}
+	asked := ticket
+	asked.State, asked.Doctor = tickets.StateFailed, body
+	ask := tickets.AskOf(asked)
+	if ask == nil || ask.Kind != tickets.AskProposal {
+		askPerson(fields, "The doctor proposed a step Machinist can't show on a card. Read what stopped the job, and decide what it needs.")
+		return "Not proposed: the doctor's proposal can't be read."
+	}
+	// Marked for a person, so the card stays on the board until it's settled.
+	fields["for_person"], _ = json.Marshal(ask.Title)
+	standing, ok, err := e.Store.StandingFor(ctx, ticket, ask)
+	if err != nil {
+		fmt.Fprintf(e.Log, "machinist: look for a standing approval for job %s: %v\n", ticket.ID, err)
+	}
+	if !ok {
+		return "Waiting for you to approve or reject it."
+	}
+	kept, err := e.Store.AddDecision(ctx, tickets.Decision{
+		TicketID: ticket.ID, Decision: tickets.DecisionApproved, Title: ask.Title, Commands: ask.Commands, By: standing.By,
+		Reason: "The same answer as before: " + standing.Title, Class: ask.Class, ClassLabel: ask.ClassLabel, UnderID: standing.ID,
+	})
+	if err == nil {
+		comment := fmt.Sprintf("Approved under the standing answer %s gave on %s (%s): %s", standing.By, standing.At.Format("2 January 2006"), ask.ClassLabel, ask.Title)
+		if _, err = e.Store.ResumeAsked(ctx, ticket.ID, "doctor", "", ask.From, comment); err == nil {
+			return ""
+		}
+		if dropErr := e.Store.DropDecision(ctx, kept.ID); dropErr != nil {
+			fmt.Fprintf(e.Log, "machinist: take back the standing answer on job %s: %v\n", ticket.ID, dropErr)
+		}
+	}
+	return "An earlier answer covers this, but the job did not start again on it: " + err.Error()
+}
+
+// fileBeside files the factory bug a retry or an overrule came with, so that
+// getting past a bug never hides it.
+func (e *Engine) fileBeside(ctx context.Context, ticket tickets.Ticket, note doctorNote) string {
+	if note.Action.Bug == nil {
+		return ""
+	}
+	return e.fileFactoryBug(ctx, ticket, *note.Action.Bug)
 }
 
 // askPerson turns a doctor's note whose action Machinist did not carry out
@@ -124,10 +236,10 @@ func (e *Engine) keepDoctor(ctx context.Context, ticketID string, fields map[str
 // DoctorFix pipeline. A bug already filed links to its job instead, unless
 // that job ended without a fix: then the bug gets another one, up to
 // MaxFactoryFixJobs.
-func (e *Engine) fileFactoryBug(ctx context.Context, ticket tickets.Ticket, note doctorNote) string {
+func (e *Engine) fileFactoryBug(ctx context.Context, ticket tickets.Ticket, bug factoryBug) string {
 	fix := e.DoctorFix
-	title := strings.TrimSpace(note.Action.Title)
-	signature := strings.TrimSpace(note.Action.Signature)
+	title := strings.TrimSpace(bug.Title)
+	signature := strings.TrimSpace(bug.Signature)
 	if fix.Repo == "" || fix.Pipeline == "" {
 		return "A factory bug, for a person: Machinist has no factory fix pipeline set."
 	}
@@ -144,7 +256,7 @@ func (e *Engine) fileFactoryBug(ctx context.Context, ticket tickets.Ticket, note
 		link = base + "/#/jobs/" + ticket.ID
 	}
 	body := fmt.Sprintf("%s\n\nThe doctor found this factory bug on job %s (%s, pipeline %s).\n\n%s\n\nSignature: %s",
-		title, link, ticket.Repo, ticket.Agent, strings.TrimSpace(note.Action.Body), signature)
+		title, link, ticket.Repo, ticket.Agent, strings.TrimSpace(bug.Body), signature)
 	if e.Trigger == nil {
 		return "A factory bug, for a person: Machinist cannot start jobs from here."
 	}

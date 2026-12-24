@@ -5,8 +5,9 @@ import { api, SignedOutError } from "./api.js";
 import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
 import { State, relativeTime, useNow } from "./display.jsx";
-import { creditGateStep, queueAsk, whyNeedsYou, failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
+import { creditGateStep, jobAsk, queueAsk, whyNeedsYou, failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
+import { AskCard, DecisionList } from "./ask-card.jsx";
 import { Approve, useMergeQueue } from "./approve-ok.jsx";
 import { jobHref } from "./routes.js";
 import { Source } from "./source-mark.jsx";
@@ -352,7 +353,7 @@ function Step({ step, chosen, now, eventsLoaded = true }) {
 // WhyNeedsYouPanel says why a failed or held job needs a person, or what the
 // factory's doctor did about it instead. A job held by the merge queue reads
 // the queue's own reasons.
-function WhyNeedsYouPanel({ ticket, state }) {
+function WhyNeedsYouPanel({ ticket, state, canAnswer = false, onChange, onSignedOut }) {
   const [queue, setQueue] = useState(null);
   const held = state === "needs_you" && !ticket.doctor;
   useEffect(() => {
@@ -364,11 +365,14 @@ function WhyNeedsYouPanel({ ticket, state }) {
   if (state !== "failed" && state !== "needs_you") return null;
   const why = whyNeedsYou(ticket, queue);
   if (!why) return null;
+  const ask = jobAsk(ticket);
   return <section className="panel job-why" aria-labelledby="job-why">
     <h2 id="job-why" className="label"><CircleAlert className="size-3.5" aria-hidden="true" />{why.needsYou ? "Why this needs you" : "Why this doesn't need you"}</h2>
     {why.what && <p className="prose"><Linked text={why.what} /></p>}
     {why.why && <p className="prose"><Linked text={why.why} /></p>}
-    {why.ask && <p className="prose"><strong>Question: </strong><Linked text={why.ask} /></p>}
+    {(ask?.title || why.ask) && <p className="prose"><strong>Question: </strong><Linked text={ask?.title || why.ask} /></p>}
+    {ask?.kind === "proposal" && ask.why && <p className="prose"><Linked text={ask.why} /></p>}
+    {ask && canAnswer && <AskCard key={ask.id} ticketID={ticket.id} ask={ask} onDone={onChange} onSignedOut={onSignedOut} />}
     {(why.action || why.outcome) && <p className="prose">{why.action && <strong>{why.action}. </strong>}{why.outcome && <Linked text={why.outcome} />}</p>}
     {why.model && <p className="ticket-meta">Diagnosed by {why.model}{why.fallback ? " (the fallback model, as Claude was unavailable)" : ""}.</p>}
   </section>;
@@ -813,7 +817,7 @@ function CopyJobID({ jobID }) {
 export function JobView({ detail, role = "admin", error = "", onRetry, retrying = false, onChange, onSignedOut }) {
   const canRun = role !== "viewer";
   const isAdmin = role === "admin";
-  const { ticket, entries = [], runs = [], figures = null, steps: presetSteps = [], waiting_for: waitingFor = [], waiting_for_labels: waitingForLabels = [], runs_on: detailRunsOn = [], parent_id: detailParentID = "", children = [] } = detail;
+  const { ticket, entries = [], runs = [], decisions = [], figures = null, steps: presetSteps = [], waiting_for: waitingFor = [], waiting_for_labels: waitingForLabels = [], runs_on: detailRunsOn = [], parent_id: detailParentID = "", children = [] } = detail;
   const parentID = ticket.parent_ticket_id || detailParentID || "";
   const runsOn = detailRunsOn.length ? detailRunsOn : (ticket.runs_on || []);
   const jobInputs = Object.entries(ticket.vars || {})
@@ -884,7 +888,11 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       <h2 id="job-failure" className="label"><CircleAlert className="size-3.5" aria-hidden="true" />Why it failed</h2>
       <p className="prose"><Linked text={failure} /></p>
     </section>}
-    <WhyNeedsYouPanel ticket={ticket} state={state} />
+    <WhyNeedsYouPanel ticket={ticket} state={state} canAnswer={isAdmin} onChange={onChange} onSignedOut={onSignedOut} />
+    {decisions.length > 0 && <section className="panel" aria-labelledby="job-decisions">
+      <h2 id="job-decisions" className="label">Decisions on this job</h2>
+      <DecisionList decisions={decisions} canStop={isAdmin} onStopped={onChange} onSignedOut={onSignedOut} />
+    </section>}
     <MergeGatePanel ticket={ticket} />
     {result && !failure && isFinished(state) && <section className="panel" aria-labelledby="job-result"><h2 id="job-result" className="label">Result</h2><p className="prose"><Linked text={result} /></p></section>}
     {prompt && <details className="panel prompt"><summary className="label">Prompt</summary><p className="prose">{prompt}</p></details>}

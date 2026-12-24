@@ -201,6 +201,12 @@ CREATE TABLE IF NOT EXISTS leader_leases (
   holder_id TEXT NOT NULL,
   lease_expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, repo TEXT NOT NULL, decision TEXT NOT NULL, title TEXT NOT NULL,
+  commands TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL, decided_at TEXT NOT NULL,
+  class TEXT NOT NULL DEFAULT '', class_label TEXT NOT NULL DEFAULT '', standing INTEGER NOT NULL DEFAULT 0, under_id TEXT NOT NULL DEFAULT '',
+  overruled_check TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS decisions_ticket ON decisions(ticket_id, decided_at);
 CREATE TABLE IF NOT EXISTS fleet_pause (name TEXT PRIMARY KEY, reason TEXT NOT NULL, mode TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS automations (
   name TEXT PRIMARY KEY,
@@ -279,6 +285,8 @@ type Ticket struct {
 	// latest failure: why it needs a person, or what Machinist did about it
 	// (a JSON object). It is cleared when the job runs again.
 	Doctor json.RawMessage `json:"doctor,omitempty"`
+	// Ask is what a failed job puts to a person, read from Doctor.
+	Ask *Ask `json:"ask,omitempty"`
 	// DoctorRetries counts the runs the doctor started on its own.
 	DoctorRetries int `json:"doctor_retries,omitempty"`
 	// DoctorSignatures are the failures the doctor has already retried, so
@@ -824,6 +832,7 @@ func scanTicket(row scanner) (Ticket, error) {
 	ticket.PRLabels = splitLabels(prLabels)
 	if doctor != "" && json.Valid([]byte(doctor)) {
 		ticket.Doctor = json.RawMessage(doctor)
+		ticket.Ask = AskOf(ticket)
 	}
 	ticket.DoctorSignatures = splitLabels(doctorSignatures)
 	var err error
@@ -2049,6 +2058,7 @@ func (s *Store) DeleteTicket(ctx context.Context, ticketID string) error {
 			`DELETE FROM ticket_entries WHERE ticket_id=?`,
 			`DELETE FROM tracker_reports WHERE ticket_id=?`,
 			`DELETE FROM human_touches WHERE ticket_id=?`,
+			`DELETE FROM decisions WHERE ticket_id=? AND standing=0`,
 			`DELETE FROM pending_triggers WHERE parent_ticket_id=?`,
 			`DELETE FROM tickets WHERE id=?`,
 		} {

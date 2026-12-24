@@ -577,6 +577,48 @@ test("a Needs you card whose pull request waits for your ok approves it from the
   assert.deepEqual([...document.querySelectorAll('[aria-labelledby="board-merge_queue"] .board-card-title')].map(el => el.textContent), ["Held for an ok"], "once the ok lands it waits to merge");
 });
 
+test("a proposal is approved or rejected, and a question answered, from its card", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+  const posts = [];
+  globalThis.fetch = dom.window.fetch = async (path, options = {}) => {
+    if (options.method !== "POST") return new Response("{}", { status: 404 });
+    posts.push([path, JSON.parse(options.body)]);
+    return new Response("{}", { status: 200 });
+  };
+  const failed = (n, ask) => ({ ...makeTicket(n, { state: "failed", minutesAgo: 1 }), doctor: { what: "stopped", for_person: ask.title }, ask });
+  const step = failed(1, { id: "a1", kind: "proposal", title: "Ship line 12 before its lab run?", why: "No test can show it.", effect: "The pull request lists it.", commands: ["/factory ship-unproven 12 the lab run follows"], class: "ship-unproven:lab", class_label: "lab runs" });
+  const question = failed(2, { id: "q1", kind: "question", title: "Keep the old field?", options: ["Keep it", "Remove it"] });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const render = role => act(async () => root.render(React.createElement(JobsPage, { tickets: [step, question], runners: [], loaded: true, role })));
+  const card = n => [...document.querySelectorAll('[aria-labelledby="board-needs_you"] .board-card')].find(el => el.querySelector(".board-card-why").textContent === [step, question][n - 1].ask.title);
+  const press = (n, words) => act(async () => [...card(n).querySelectorAll("button")].find(el => el.textContent === words).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+
+  await render("viewer");
+  assert.equal(document.querySelector(".board-card-approve"), null, "a viewer is offered no answer");
+
+  await render("admin");
+  await press(1, "Approve");
+  assert.equal(posts.length, 0, "one press only shows what it does");
+  assert.match(card(1).textContent, /\/factory ship-unproven 12 the lab run follows/, "the exact command is on the card");
+  await act(async () => card(1).querySelector('input[type="checkbox"]').click());
+  await press(1, "Approve and go on");
+  assert.deepEqual(posts.pop(), [`/api/v1/tickets/${step.id}/decision`, { ask: "a1", decision: "approve", standing: true }]);
+  assert.match(card(1).querySelector('[role="status"]').textContent, /Approved/);
+
+  await press(2, "Remove it");
+  assert.equal(posts.length, 0);
+  await press(2, "Send and go on");
+  assert.deepEqual(posts.pop(), [`/api/v1/tickets/${question.id}/decision`, { ask: "q1", decision: "answer", reason: "Remove it" }]);
+});
+
 test("the board switches turbo mode on and off, and a viewer only sees it while it is on", { timeout: 30000 }, async context => {
   const { dom, cleanup } = setupDOM("board");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });

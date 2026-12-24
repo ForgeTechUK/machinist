@@ -178,7 +178,8 @@ export function prColumn(ticket, queue = null) {
   return "merge_queue";
 }
 
-// failedColumn says where a failed job goes. One whose pull request the merge
+// failedColumn says where a failed job goes. One whose doctor proposed a step
+// needs you, to approve or reject it. One whose pull request the merge
 // queue still has, and hasn't sent back, stands where the pull request does:
 // what the job failed on no longer holds it up. One marked for a person
 // (ask-person) needs you. One with an open pull request, or a question the
@@ -187,6 +188,7 @@ export function prColumn(ticket, queue = null) {
 // left to do is done.
 export function failedColumn(ticket, queue = null) {
   if (ticket.pr_state === "merged" || ticket.pr_state === "closed") return "done";
+  if (jobAsk(ticket)?.kind === "proposal") return "needs_you";
   const labels = labelsOf(ticket);
   if (ticket.pr_number && labels.includes("queue:done") && !labels.includes("queue:hold") && !isSentBack(ticket)) return prColumn(ticket, queue);
   if (personAsk(ticket)) return "needs_you";
@@ -197,6 +199,21 @@ export function failedColumn(ticket, queue = null) {
 export function personAsk(ticket) {
   const ask = ticket?.state === "failed" ? ticket.doctor?.for_person : "";
   return typeof ask === "string" ? ask.trim() : "";
+}
+
+// jobAsk is what a failed job asks a person, for the card that answers it, or
+// null: a proposal to approve or reject, or a question.
+export function jobAsk(ticket) {
+  const ask = ticket?.state === "failed" ? ticket.ask : null;
+  return ask && typeof ask.id === "string" && typeof ask.title === "string" && ask.title ? ask : null;
+}
+
+const decisionLabels = { approved: "Approved:", rejected: "Rejected:", answered: "Answered:", overruled: "Overruled by the doctor:" };
+
+// decisionLabel names what was decided, and says when an earlier answer
+// decided it.
+export function decisionLabel(decision) {
+  return decision?.under_id ? "Approved as before:" : decisionLabels[decision?.decision] || "Decided:";
 }
 
 // queueLabel is the pull request's merge-queue label that placed its card: why
@@ -584,6 +601,8 @@ const doctorActions = {
   file_forge_issue: "Filed an issue",
   relabel_queue_done: "Back to the merge queue",
   ask: "Your call",
+  propose: "Your call",
+  overrule: "Overruled a check",
   none: "Nothing to do",
 };
 

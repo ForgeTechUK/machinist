@@ -127,6 +127,26 @@ page shows as "Why this needs you". Its `action.kind` may ask Machinist to:
   `MACHINIST_DOCTOR_FIX_PIPELINE` in `MACHINIST_DOCTOR_FIX_REPO`, with
   `action.title` and `action.body` as its prompt.
 
+- `propose`: put a step to a person, with Approve and Reject buttons in the
+  board's Needs you. `action.proposal` has a `title`, `why`, `effect`, the
+  exact `commands` an approval gives (each one line starting `/factory `),
+  the step to go on `from`, and, where an approval may hold for later jobs, a
+  `class` such as `ship-unproven:lab-run` with a `class_label`. Only
+  `ship-unproven` commands have classes that may stand.
+- `overrule`: set one of the pipeline's own bookkeeping checks aside and run
+  the job on. It needs `action.check`, `action.why` and `action.data` (the
+  proof), and is done once per check per job. Which checks may be overruled,
+  and whether the proof holds, is for the check itself: it reads the
+  overrule from the job's `decisions`.
+- `ask`: a question for a person, `action.question`, with up to four ready
+  answers in `action.options`.
+
+A `retry` or an `overrule` may carry `action.bug`, a `signature`, `title` and
+`body` filed as a `factory_bug` beside it. The answers people give are kept
+in Machinist's database and served in `decisions` of
+`GET /api/v1/tickets/{id}`. A pipeline should read an approval from there, not
+from a file in the control directory, which its agents can write.
+
 Any other kind is a note for a person. The hook never changes the failed run's
 outcome, and runs before the checkpoint is taken, so a control file it leaves
 is there when the job resumes.

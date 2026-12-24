@@ -6,6 +6,7 @@ import { Select } from "@/components/ui/select";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { api, SignedOutError } from "./api.js";
+import { DecisionList } from "./ask-card.jsx";
 import { AgentBadge, AgentBadges } from "./agent-badge.jsx";
 import { agentSummary, harnessLabel } from "./agents.js";
 import { relativeTime } from "./display.jsx";
@@ -356,6 +357,22 @@ export function LinearPage({ onSignedOut }) {
 
 function EnvNames({ names }) {
   return names.map((name, index) => <Fragment key={name}>{index > 0 && " and "}<code>{name}</code></Fragment>);
+}
+
+// AnswersPage lists the approvals that stand for later jobs, so each can be
+// seen and stopped in one place.
+export function AnswersPage({ onSignedOut }) {
+  const { data, error, refreshing, retrying, retry, setData } = useResource(["/api/v1/decisions/standing"], onSignedOut);
+  const decisions = data?.[0].decisions;
+  return <>
+    <SettingsHead title="Standing answers" sub="Approvals the doctor may give again without asking you. Each use is named on its job and in its pull request." loading={!data} refreshing={refreshing} />
+    {error && <ErrorBanner message={error} onRetry={retry} retrying={retrying} />}
+    {decisions && (decisions.length
+      ? <section className="panel" aria-label="Standing answers">
+        <DecisionList decisions={decisions} showJob canStop onStopped={id => setData(([page]) => [{ decisions: page.decisions.filter(one => one.id !== id) }])} onSignedOut={onSignedOut} />
+      </section>
+      : <p className="page-sub">None yet. When you approve a step on the board, tick "Do the same next time" to keep the answer.</p>)}
+  </>;
 }
 
 export function TokensPage({ onSignedOut }) {
