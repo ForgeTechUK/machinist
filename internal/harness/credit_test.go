@@ -214,6 +214,7 @@ func TestClaudeThroughAgyKeepsItsOwnAllowanceWhenGeminiIsOut(t *testing.T) {
 
 // A park waits on the pool of the choice that comes back first.
 func TestCreditBackPoolIsTheChoiceThatComesBackFirst(t *testing.T) {
+	fakeProgram(t, "agy")
 	agent, err := ParseAgent("red-spec", "---\nharness: agy\nmodel: gemini-4-neon-high\nfallback:\n  - harness: agy\n    model: claude-opus-5-5-high\n---\nJudge it.\n")
 	if err != nil {
 		t.Fatal(err)
