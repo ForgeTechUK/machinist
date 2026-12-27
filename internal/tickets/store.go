@@ -200,6 +200,7 @@ CREATE TABLE IF NOT EXISTS leader_leases (
   name TEXT PRIMARY KEY,
   holder_id TEXT NOT NULL,
   lease_expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS credit_leads (pool TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions (
   id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, repo TEXT NOT NULL, decision TEXT NOT NULL, title TEXT NOT NULL,
@@ -677,6 +678,10 @@ func openSQLite(path string) (*Store, error) {
 		return nil, err
 	}
 	if err = addColumns(db, "automations", "base_branch TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = addColumns(db, "runs", "credit_parked INTEGER NOT NULL DEFAULT 0", "credit_pool TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -1926,58 +1931,6 @@ func (s *Store) ExpireGates(ctx context.Context, now time.Time) ([]Ticket, error
 	return expired, nil
 }
 
-// ResumeCreditGates resumes each job parked for model credit whose credit is
-// due back by now, from the step that ran out. A job whose credit is still
-// out when it resumes parks again with the harness's new reset time, so an
-// unknown reset is re-checked rather than waited on forever.
-func (s *Store) ResumeCreditGates(ctx context.Context, now time.Time) ([]Ticket, error) {
-	if now.IsZero() {
-		now = s.now()
-	}
-	rows, err := s.q().QueryContext(ctx, `SELECT id FROM tickets WHERE state=? AND gate_timeout_at IS NOT NULL AND gate_timeout_at<=? AND gate_step LIKE ? ORDER BY gate_timeout_at ASC, id ASC`, StateWaiting, stamp(now), CreditGatePrefix+"%")
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
-	}
-	var resumed []Ticket
-	var failures []error
-	for _, id := range ids {
-		ticket, err := s.Ticket(ctx, id)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if ticket.State != StateWaiting || ticket.Gate == nil || ticket.Gate.TimeoutAt == nil || ticket.Gate.TimeoutAt.After(now) {
-			continue
-		}
-		step, credit := ticket.Gate.CreditStep()
-		if !credit {
-			continue
-		}
-		updated, err := s.ApproveGate(ctx, id, "machinist", "model credit is due back", step)
-		if errors.Is(err, ErrNotWaiting) {
-			continue
-		}
-		if err != nil {
-			failures = append(failures, fmt.Errorf("job %s: %w", id, err))
-			continue
-		}
-		resumed = append(resumed, updated)
-	}
-	return resumed, errors.Join(failures...)
-}
-
 func formatGateDuration(d time.Duration) string {
 	if d < time.Second {
 		return d.String()
@@ -3050,6 +3003,12 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 		if err = applyTransition(ctx, tx, ticket, transition, now, terminalRunStatus(status)); err != nil {
 			return err
 		}
+		parked := status == RunFailed && transition.State == StateWaiting && transition.Gate != nil && strings.HasPrefix(transition.Gate.Step, CreditGatePrefix)
+		if parked {
+			if err = recordCreditPark(ctx, tx, run.ID, completion.Stages); err != nil {
+				return err
+			}
+		}
 		if interrupted && transition.State == StateWorking {
 			if err = resumeFromRunCheckpoint(ctx, tx, ticket.ID, run.ID); err != nil {
 				return err
@@ -3060,7 +3019,7 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 				((status == RunFailed || status == RunTimedOut) && transition.State == StateFailed) ||
 				// A run that failed for want of model credit parks at a credit
 				// gate and resumes from its checkpoint.
-				(status == RunFailed && transition.State == StateWaiting && transition.Gate != nil && strings.HasPrefix(transition.Gate.Step, CreditGatePrefix)) {
+				parked {
 				if err = deleteTicketCheckpoints(ctx, tx, ticket.ID, run.ID); err != nil {
 					return err
 				}
@@ -3136,6 +3095,12 @@ func (s *Store) IngestRunEvents(ctx context.Context, runID string, events []json
 			now.note(event)
 		}
 		quiet = now.quietSince != "" && now.quietSince != before
+		if now.started {
+			// Its agent is running, so the jobs parked behind it may resume.
+			if _, err = tx.ExecContext(ctx, `UPDATE credit_leads SET started=1 WHERE ticket_id=?`, run.TicketID); err != nil {
+				return err
+			}
+		}
 		return saveProgress(ctx, tx, runID, now)
 	})
 	return cursor, quiet && err == nil, err

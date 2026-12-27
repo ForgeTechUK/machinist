@@ -23,10 +23,12 @@ type JobCounts struct {
 }
 
 // RunCounts counts the runs that ended. Timed-out and lost runs are failed.
+// A run that ended at a credit gate is parked, not failed.
 type RunCounts struct {
 	Total     int `json:"total"`
 	Succeeded int `json:"succeeded"`
 	Failed    int `json:"failed"`
+	Parked    int `json:"parked"`
 	Cancelled int `json:"cancelled"`
 }
 
@@ -45,6 +47,7 @@ type StatsDay struct {
 	Jobs      int    `json:"jobs"`
 	Succeeded int    `json:"succeeded"`
 	Failed    int    `json:"failed"`
+	Parked    int    `json:"parked"`
 	Cancelled int    `json:"cancelled"`
 	Opened    int    `json:"opened"`
 	Merged    int    `json:"merged"`
@@ -186,7 +189,7 @@ type Stats struct {
 	Jobs         JobCounts `json:"jobs"`
 	Runs         RunCounts `json:"runs"`
 	// SuccessRate is succeeded over succeeded plus failed runs, from 0 to 1.
-	// Cancelled runs do not count. It is nil when no run finished.
+	// Cancelled and parked runs do not count. It is nil when no run finished.
 	SuccessRate     *float64     `json:"success_rate"`
 	RunMillis       Spread       `json:"run_millis"`
 	WaitMillis      Spread       `json:"wait_millis"`
@@ -308,7 +311,7 @@ func (s *Store) Stats(ctx context.Context, days int, repo string) (Stats, error)
   COALESCE(r.tokens,(SELECT CAST(SUM(s.tokens) AS BIGINT) FROM run_stages s WHERE s.run=r.id),0),
   COALESCE(r.cost,(SELECT SUM(s.cost) FROM run_stages s WHERE s.run=r.id)),
   EXISTS (SELECT 1 FROM run_stages s WHERE s.run=r.id AND s.cost_unknown<>0),
-  t.agent,t.repo,t.origin
+  t.agent,t.repo,t.origin,r.credit_parked
   FROM runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.ended_at>=?`+runsWhere, runsArgs...)
 	if err != nil {
 		return Stats{}, err
@@ -321,8 +324,8 @@ func (s *Store) Stats(ctx context.Context, days int, repo string) (Stats, error)
 		var queued, started, ended sql.NullString
 		var tokens int64
 		var cost sql.NullFloat64
-		var costUnknown bool
-		if err := runs.Scan(&status, &queued, &started, &ended, &tokens, &cost, &costUnknown, &preset, &repoName, &source); err != nil {
+		var costUnknown, parked bool
+		if err := runs.Scan(&status, &queued, &started, &ended, &tokens, &cost, &costUnknown, &preset, &repoName, &source, &parked); err != nil {
 			return Stats{}, err
 		}
 		stats.Tokens += tokens
@@ -365,18 +368,23 @@ func (s *Store) Stats(ctx context.Context, days int, repo string) (Stats, error)
 				}
 			}
 		}
-		switch status {
-		case RunSucceeded:
+		switch {
+		case parked:
+			stats.Runs.Parked++
+			if day >= 0 {
+				stats.Daily[day].Parked++
+			}
+		case status == RunSucceeded:
 			stats.Runs.Succeeded++
 			if day >= 0 {
 				stats.Daily[day].Succeeded++
 			}
-		case RunCancelled:
+		case status == RunCancelled:
 			stats.Runs.Cancelled++
 			if day >= 0 {
 				stats.Daily[day].Cancelled++
 			}
-		case RunWaiting:
+		case status == RunWaiting:
 			// A run that paused at a gate did not fail and does not affect SuccessRate.
 		default:
 			stats.Runs.Failed++
@@ -749,7 +757,8 @@ func (s *Store) modelStats(ctx context.Context, stats *Stats, first time.Time, r
   t.pr_opened_at IS NOT NULL OR t.merged_at IS NOT NULL,
   t.merged_at IS NOT NULL,
   COALESCE(t.human_reviews,0),
-  (SELECT COUNT(*) FROM human_touches h WHERE h.ticket_id=t.id AND h.kind IN (?,?) AND (t.merged_at IS NULL OR h.at<=t.merged_at))
+  (SELECT COUNT(*) FROM human_touches h WHERE h.ticket_id=t.id AND h.kind IN (?,?) AND (t.merged_at IS NULL OR h.at<=t.merged_at)),
+  r.credit_parked
   FROM run_stages s JOIN runs r ON r.id=s.run JOIN tickets t ON t.id=r.ticket_id
   WHERE r.ended_at>=? AND s.state<>? AND s.agents<>''`+where,
 		append([]any{TouchReply, TouchRerun}, args...)...)
@@ -781,9 +790,9 @@ func (s *Store) modelStats(ctx context.Context, stats *Stats, first time.Time, r
 		var cost sql.NullFloat64
 		var costUnknownInt int
 		var durationMillis int64
-		var opened, merged bool
+		var opened, merged, parked bool
 		var humanReviews, replyReruns int
-		if err := rows.Scan(&runID, &ticketID, &stepName, &state, &tokens, &cost, &costUnknownInt, &durationMillis, &agentsRaw, &opened, &merged, &humanReviews, &replyReruns); err != nil {
+		if err := rows.Scan(&runID, &ticketID, &stepName, &state, &tokens, &cost, &costUnknownInt, &durationMillis, &agentsRaw, &opened, &merged, &humanReviews, &replyReruns, &parked); err != nil {
 			return err
 		}
 		costUnknown := costUnknownInt != 0
@@ -830,13 +839,13 @@ func (s *Store) modelStats(ctx context.Context, stats *Stats, first time.Time, r
 			acc.runs[runID] = struct{}{}
 			acc.tickets[ticketID] = struct{}{}
 			acc.steps++
-			switch state {
-			case RunSucceeded:
+			switch {
+			case state == RunSucceeded:
 				acc.passed++
-			case RunCancelled:
+			case state == RunCancelled:
 				acc.cancelled++
-			case RunWaiting:
-				// Gate pause stage is not a failure.
+			case state == RunWaiting || parked && state == RunFailed:
+				// A pause at a gate, or a park for model credit, is not a failure.
 			default:
 				acc.failed++
 			}

@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/owainlewis/machinist/internal/protocol"
@@ -242,14 +244,55 @@ a warning line
 // A step that runs two agents lists both, in order, and adds their usage.
 func TestRecordAgentListsEveryAgentInAStep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), UsageFile)
-	RecordAgent(path, protocol.Agent{Name: "revise", Harness: "claude"})
-	addUsage(path, Usage{Tokens: 10, Cost: 0.5})
-	RecordAgent(path, protocol.Agent{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"})
-	addUsage(path, Usage{Tokens: 5})
+	first := RecordAgent(path, protocol.Agent{Name: "revise", Harness: "claude"})
+	addUsage(path, first, Usage{Tokens: 10, Cost: 0.5})
+	second := RecordAgent(path, protocol.Agent{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"})
+	addUsage(path, second, Usage{Tokens: 5})
 	usage := readUsage(path)
 	want := []protocol.Agent{{Name: "revise", Harness: "claude", Tokens: ptr(int64(10)), Cost: ptr(0.5)}, {Name: "review", Harness: "agy", Model: "gemini-4-neon-high", Tokens: ptr(int64(5)), Cost: ptr(0.0)}}
 	if !slices.EqualFunc(usage.Agents, want, sameAgent) || usage.Tokens != 15 || usage.Cost != 0.5 {
 		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+// Agents that finish in another order than they started are each credited
+// with their own usage.
+func TestUsageGoesToTheAgentThatSpentItWhenAgentsFinishOutOfOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), UsageFile)
+	first := RecordAgent(path, protocol.Agent{Name: "first", Harness: "claude"})
+	second := RecordAgent(path, protocol.Agent{Name: "second", Harness: "agy"})
+	addUsage(path, second, Usage{Tokens: 5, Cost: 0.25, Model: "gemini-4-neon"})
+	addUsage(path, first, Usage{Tokens: 10, Cost: 0.5})
+	addUsage(path, 0, Usage{Tokens: 1})
+	usage := readUsage(path)
+	want := []protocol.Agent{{Name: "first", Harness: "claude", Tokens: ptr(int64(10)), Cost: ptr(0.5)}, {Name: "second", Harness: "agy", Model: "gemini-4-neon", Tokens: ptr(int64(5)), Cost: ptr(0.25)}}
+	if !slices.EqualFunc(usage.Agents, want, sameAgent) || usage.Tokens != 16 || usage.Cost != 0.75 {
+		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+// Agents that record and finish at the same time lose none of each other's
+// entries or usage.
+func TestAgentsFinishingAtOnceKeepEveryEntryAndItsUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), UsageFile)
+	const agents = 32
+	var group sync.WaitGroup
+	for i := range agents {
+		group.Go(func() {
+			id := RecordAgent(path, protocol.Agent{Name: strconv.Itoa(i), Harness: "claude"})
+			addUsage(path, id, Usage{Tokens: int64(i + 1)})
+		})
+	}
+	group.Wait()
+	usage := readUsage(path)
+	if len(usage.Agents) != agents || usage.Tokens != agents*(agents+1)/2 {
+		t.Fatalf("usage = %+v", usage)
+	}
+	for _, agent := range usage.Agents {
+		i, err := strconv.Atoi(agent.Name)
+		if err != nil || agent.Tokens == nil || *agent.Tokens != int64(i+1) {
+			t.Fatalf("agent %s was credited %v", agent.Name, agent.Tokens)
+		}
 	}
 }
 
@@ -278,10 +321,10 @@ func TestInstalledListsTheHarnessesOnPath(t *testing.T) {
 // started with, and a harness with no cost marks the step's cost unknown.
 func TestAStepShowsTheModelItsHarnessChoseAndAnUnknownCost(t *testing.T) {
 	path := filepath.Join(t.TempDir(), UsageFile)
-	RecordAgent(path, protocol.Agent{Name: "implement", Harness: "claude"})
-	addUsage(path, Usage{Tokens: 10, Cost: 0.5, Model: "claude-opus-5-5"})
-	RecordAgent(path, protocol.Agent{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"})
-	addUsage(path, Usage{Tokens: 5, CostUnknown: true, Model: "gemini-4-neon"})
+	first := RecordAgent(path, protocol.Agent{Name: "implement", Harness: "claude"})
+	addUsage(path, first, Usage{Tokens: 10, Cost: 0.5, Model: "claude-opus-5-5"})
+	second := RecordAgent(path, protocol.Agent{Name: "review", Harness: "agy", Model: "gemini-4-neon-high"})
+	addUsage(path, second, Usage{Tokens: 5, CostUnknown: true, Model: "gemini-4-neon"})
 	usage := readUsage(path)
 	want := []protocol.Agent{{Name: "implement", Harness: "claude", Model: "claude-opus-5-5", Tokens: ptr(int64(10)), Cost: ptr(0.5)}, {Name: "review", Harness: "agy", Model: "gemini-4-neon-high", Tokens: ptr(int64(5))}}
 	if !slices.EqualFunc(usage.Agents, want, sameAgent) || usage.Tokens != 15 || usage.Cost != 0.5 || !usage.CostUnknown {

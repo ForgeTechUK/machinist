@@ -8,4 +8,7 @@ import "os"
 // on Unix.
 func lockSeat(*os.File) bool { return true }
 
+// lockFile takes no lock where there is no flock.
+func lockFile(*os.File) error { return nil }
+
 func unlockSeat(*os.File) {}
