@@ -439,6 +439,10 @@ func TestAgentWritesItsResult(t *testing.T) {
 	if code != harness.CreditExitCode || got.Outcome != OutcomeParked || got.Exit != harness.CreditExitCode || !got.Until.Equal(back) {
 		t.Fatalf("parked: code %d, result %+v; want until %v", code, got, back)
 	}
+	// The step says which pool it waits for.
+	if body, err := os.ReadFile(filepath.Join(control, harness.UsageFile)); err != nil || !strings.Contains(string(body), `"credit_pool":"claude"`) {
+		t.Fatalf("usage file = %s, %v; want claude's credit pool", body, err)
+	}
 
 	// Every seat taken parks too, until a time the control plane can read
 	// from the line a script writes again from the result.

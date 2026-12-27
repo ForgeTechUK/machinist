@@ -77,6 +77,7 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 			line := harness.CreditWaitError(agent.Name, back, harness.OutNow(seatDir))
 			result.Until = back.UTC().Truncate(time.Second)
 			fmt.Fprintf(options.stdout, "%s%s; parking the job until then\n", harness.ActionPrefix, line)
+			harness.RecordCreditPark(usagePath, agent.CreditBackPool(seatDir))
 			return &runner.OutcomeError{State: runner.State(line), ExitCode: harness.CreditExitCode}
 		}
 		chosen, seat, err := agent.Choose(command.Context(), seats, seatDir, func(wanted harness.Agent) {
@@ -97,7 +98,7 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 		}
 		argv, stdin := chosen.Command(system, task)
 		ran := protocol.Agent{Name: chosen.Name, Harness: chosen.Harness, Model: chosen.Model}
-		harness.RecordAgent(usagePath, ran)
+		id := harness.RecordAgent(usagePath, ran)
 		if err := harness.LogAgent(filepath.Join(control, harness.AgentLogFile), ran); err != nil {
 			return fmt.Errorf("agent %s: %w", chosen.Name, err)
 		}
@@ -105,7 +106,7 @@ func runAgent(command *cobra.Command, options *commandOptions, name string, resu
 		tail := &harness.Tail{}
 		stdout := harness.NewLockedWriter(options.stdout)
 		quiet := harness.WatchQuiet(chosen.Name, stdout)
-		code, err := harness.RunTail(command.Context(), chosen.Format(), argv, strings.NewReader(stdin), stdout, options.stderr, usagePath, io.MultiWriter(tail, quiet))
+		code, err := harness.RunAgent(command.Context(), chosen.Format(), argv, strings.NewReader(stdin), stdout, options.stderr, usagePath, id, io.MultiWriter(tail, quiet))
 		quiet.Stop()
 		fmt.Fprintln(options.stdout, harness.AgentEndLine)
 		seat.Release()

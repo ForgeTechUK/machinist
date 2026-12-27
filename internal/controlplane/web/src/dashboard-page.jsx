@@ -18,7 +18,7 @@ import {
 const refreshMillis = 15_000;
 
 // Run outcomes use the status colors, and the legend names them too.
-const outcomeColors = { succeeded: "var(--success)", failed: "var(--danger)", cancelled: "var(--faint)" };
+const outcomeColors = { succeeded: "var(--success)", failed: "var(--danger)", parked: "var(--warning)", cancelled: "var(--faint)" };
 
 const prSeries = [
   { key: "opened", label: "Opened", color: "var(--chart-1)" },

@@ -663,6 +663,16 @@ resume it sooner from the job page, or cancel it. Leave an agent with no free
 harness in its chain (pi, say) only where waiting is right, such as a review
 that must not run on the same model that wrote the code.
 
+Jobs that wait for the same pool's credit don't all wake together. The one that
+has waited longest resumes first, and the others stay parked until its agent
+has started, so a pool that is still out costs one run rather than one per job.
+If that job parks for the pool again, the others move to its new time; if it
+stops working without starting an agent (it ends, is cancelled or waits at
+another gate), the others resume anyway. Only a step that parked through
+`machinist agent` for lack of credit names its pool; any other job resumes on
+its own time. A run that ended at a credit gate counts as parked on the
+dashboard, not as failed, and stays out of the success and pass rates.
+
 A runner can take less work while its paid harnesses are all out, so the
 free one isn't queued behind:
 

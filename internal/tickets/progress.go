@@ -33,6 +33,9 @@ type progress struct {
 	// quiet for harness.QuietAfter; empty while it prints.
 	quietSince string
 	changed    bool
+	// started is set when the noted events say an agent started. It is not
+	// stored.
+	started bool
 }
 
 // note moves progress on by one stored event. Only a step's start and its
@@ -83,6 +86,7 @@ func (p *progress) noteAgents(text string) {
 			continue
 		}
 		if agent, ok := harness.ParseAgentLine(line); ok {
+			p.started = p.started || agent.Harness != ""
 			p.agent, p.quietSince = strings.TrimSpace(agent.Name+" "+agent.Harness+" "+agent.Model), ""
 			if runes := []rune(p.agent); len(runes) > maxAction {
 				p.agent = string(runes[:maxAction])

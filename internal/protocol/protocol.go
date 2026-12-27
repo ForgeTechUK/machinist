@@ -315,6 +315,9 @@ type StageResult struct {
 	Error          string `json:"error,omitempty"`
 	// Agents are the factory agents the step ran, in order.
 	Agents []Agent `json:"agents,omitempty"`
+	// CreditPool is the model credit pool the step parked to wait for, if it
+	// did.
+	CreditPool string `json:"credit_pool,omitempty"`
 }
 
 // Agent names one of the factory's agents and what runs it. Model is empty

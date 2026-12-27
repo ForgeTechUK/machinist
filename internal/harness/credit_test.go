@@ -211,3 +211,24 @@ func TestClaudeThroughAgyKeepsItsOwnAllowanceWhenGeminiIsOut(t *testing.T) {
 		t.Fatalf("CreditBack = %v; Claude through agy still has credit", back)
 	}
 }
+
+// A park waits on the pool of the choice that comes back first.
+func TestCreditBackPoolIsTheChoiceThatComesBackFirst(t *testing.T) {
+	agent, err := ParseAgent("red-spec", "---\nharness: agy\nmodel: gemini-4-neon-high\nfallback:\n  - harness: agy\n    model: claude-opus-5-5-high\n---\nJudge it.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := MarkOut(dir, "agy", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if pool := agent.CreditBackPool(dir); pool != "" {
+		t.Fatalf("pool = %q while a choice has credit", pool)
+	}
+	if err := MarkOut(dir, "agy-claude", time.Now().Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if pool := agent.CreditBackPool(dir); pool != "agy-claude" {
+		t.Fatalf("pool = %q, want agy-claude", pool)
+	}
+}

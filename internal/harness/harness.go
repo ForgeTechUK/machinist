@@ -43,6 +43,8 @@ type Usage struct {
 	Model string `json:"-"`
 	// Agents are the agents the step ran, in order.
 	Agents []protocol.Agent `json:"agents,omitempty"`
+	// CreditPool is the credit pool the step parked to wait for, if it did.
+	CreditPool string `json:"credit_pool,omitempty"`
 }
 
 // Request is one agent turn: the instructions, the task and the model.
@@ -194,14 +196,17 @@ func isLinkBoundary(b byte) bool {
 const UsageFile = "usage.json"
 
 // addUsage adds usage to what earlier agents in the same step left at path,
-// so a step that runs two agents reports both.
-func addUsage(path string, usage Usage) {
-	earlier := readUsage(path)
-	earlier.Tokens += usage.Tokens
-	earlier.Cost += usage.Cost
-	earlier.CostUnknown = earlier.CostUnknown || usage.CostUnknown
-	if last := len(earlier.Agents) - 1; last >= 0 {
-		agent := &earlier.Agents[last]
+// so a step that runs two agents reports both. id is what RecordAgent gave the
+// agent that spent it; 0 adds it to the step's totals alone.
+func addUsage(path string, id int, usage Usage) {
+	updateUsage(path, func(earlier *Usage) {
+		earlier.Tokens += usage.Tokens
+		earlier.Cost += usage.Cost
+		earlier.CostUnknown = earlier.CostUnknown || usage.CostUnknown
+		if id < 1 || id > len(earlier.Agents) {
+			return
+		}
+		agent := &earlier.Agents[id-1]
 		if usage.Model != "" && agent.Model == "" {
 			agent.Model = usage.Model
 		}
@@ -215,8 +220,7 @@ func addUsage(path string, usage Usage) {
 				agent.Cost = &cost
 			}
 		}
-	}
-	writeUsage(path, earlier)
+	})
 }
 
 func valueOr[T any](value *T, fallback T) T {
@@ -249,11 +253,20 @@ func LogAgent(path string, agent protocol.Agent) error {
 
 // RecordAgent adds the agent about to run to the step's usage file, before it
 // starts, so a step shows what ran it even when the agent fails or reports no
-// usage. A step that runs two agents lists both.
-func RecordAgent(path string, agent protocol.Agent) {
-	usage := readUsage(path)
-	usage.Agents = append(usage.Agents, agent)
-	writeUsage(path, usage)
+// usage. A step that runs two agents lists both. It returns the agent's ID in
+// the step, its place in the list (which only grows) from 1, for RunAgent.
+func RecordAgent(path string, agent protocol.Agent) (id int) {
+	updateUsage(path, func(usage *Usage) {
+		usage.Agents = append(usage.Agents, agent)
+		id = len(usage.Agents)
+	})
+	return id
+}
+
+// RecordCreditPark notes in the step's usage file the credit pool the step is
+// parking to wait for, so the control plane knows which jobs share it.
+func RecordCreditPark(path, pool string) {
+	updateUsage(path, func(usage *Usage) { usage.CreditPool = pool })
 }
 
 // withModel notes the model a harness started with on its usage, making the
@@ -269,18 +282,47 @@ func withModel(usage *Usage, model string) *Usage {
 	return usage
 }
 
+// updateUsage reads the usage file, changes it and writes it back while
+// holding the file's lock, so agents running at once in a step lose none of
+// each other's. A usage file that cannot be opened or locked is left alone:
+// usage is a report, and never fails the step.
+func updateUsage(path string, change func(*Usage)) {
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	if lockFile(file) != nil {
+		return
+	}
+	defer unlockSeat(file)
+	var usage Usage
+	if data, err := io.ReadAll(file); err == nil {
+		_ = json.Unmarshal(data, &usage)
+	}
+	change(&usage)
+	data, err := json.Marshal(usage)
+	if err != nil || file.Truncate(0) != nil {
+		return
+	}
+	_, _ = file.WriteAt(data, 0)
+}
+
 func readUsage(path string) Usage {
 	var usage Usage
-	if data, err := os.ReadFile(path); err == nil {
+	file, err := os.Open(path)
+	if err != nil {
+		return usage
+	}
+	defer file.Close()
+	if lockFile(file) != nil {
+		return usage
+	}
+	defer unlockSeat(file)
+	if data, err := io.ReadAll(file); err == nil {
 		_ = json.Unmarshal(data, &usage)
 	}
 	return usage
-}
-
-func writeUsage(path string, usage Usage) {
-	if data, err := json.Marshal(usage); err == nil {
-		_ = os.WriteFile(path, data, 0o600)
-	}
 }
 
 // Formatter turns an agent's output into readable lines.
@@ -297,6 +339,12 @@ func Run(ctx context.Context, format Formatter, command []string, stdin io.Reade
 // as it came, to tail, so the caller can read why it stopped or see that it
 // still prints. Both streams write to tail at once. It may be nil.
 func RunTail(ctx context.Context, format Formatter, command []string, stdin io.Reader, stdout, stderr io.Writer, usagePath string, tail io.Writer) (int, error) {
+	return RunAgent(ctx, format, command, stdin, stdout, stderr, usagePath, 0, tail)
+}
+
+// RunAgent is RunTail that also credits the usage to the agent RecordAgent
+// gave id, however many other agents the step has recorded since.
+func RunAgent(ctx context.Context, format Formatter, command []string, stdin io.Reader, stdout, stderr io.Writer, usagePath string, id int, tail io.Writer) (int, error) {
 	if len(command) == 0 {
 		return 2, errors.New("name the agent command after --")
 	}
@@ -324,7 +372,7 @@ func RunTail(ctx context.Context, format Formatter, command []string, stdin io.R
 	}
 	waitErr := process.Wait()
 	if usage != nil && usagePath != "" {
-		addUsage(usagePath, *usage)
+		addUsage(usagePath, id, *usage)
 	}
 	var exit *exec.ExitError
 	if errors.As(waitErr, &exit) {

@@ -861,6 +861,15 @@ func TestPostgresMigrationV20KeepsDecisions(t *testing.T) {
 	}
 }
 
+func TestPostgresMigrationV21RecordsCreditParks(t *testing.T) {
+	joined := strings.Join(postgresMigrationAt(t, 21).statements, "\n")
+	for _, want := range []string{"credit_parked", "credit_pool", "CREATE TABLE IF NOT EXISTS credit_leads"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("postgres migration v21 lacks %q: %s", want, joined)
+		}
+	}
+}
+
 // postgresMigrationAt finds a migration by its version, so adding one doesn't
 // break the tests of the others.
 func postgresMigrationAt(t *testing.T, version int) postgresMigration {

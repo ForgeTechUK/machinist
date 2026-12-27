@@ -655,7 +655,7 @@ function GatePanel({ ticket, canRun, noApprove = false, ask = null, onDone, onSi
   // person may resume it sooner or cancel the job.
   const creditStep = creditGateStep(ticket);
   const countdown = gate.timeout_at ? formatCountdown(gate.timeout_at, now) : "";
-  const due = countdown === "Timed out" ? (creditStep ? "Resuming" : "Timed out") : "";
+  const due = countdown === "Timed out" ? (creditStep ? "Resuming in turn" : "Timed out") : "";
   return <section className="panel gate-panel" aria-labelledby="job-gate">
     <div className="gate-panel-head">
       <div className="gate-panel-title">

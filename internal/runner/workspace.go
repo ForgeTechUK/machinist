@@ -606,7 +606,7 @@ func stepUsage(control string, entry *protocol.StageResult) {
 	if json.Unmarshal([]byte(body), &usage) != nil {
 		return
 	}
-	entry.Agents = usage.Agents
+	entry.Agents, entry.CreditPool = usage.Agents, usage.CreditPool
 	if usage.Tokens < 0 || usage.Cost < 0 || (usage.Tokens == 0 && usage.Cost == 0) {
 		return
 	}
