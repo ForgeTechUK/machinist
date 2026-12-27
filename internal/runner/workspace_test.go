@@ -382,10 +382,11 @@ func TestEachStepStartsWithAFreshGitHubToken(t *testing.T) {
 		Step{Name: "three", Run: `printf '%s %s\n' "$GH_TOKEN" "$GITHUB_TOKEN" >> "$MACHINIST_DIR/../tokens"`},
 	)
 	request.GitHubToken = "first"
+	shortTokenRetries(t)
 	calls := 0
 	request.RefreshToken = func(context.Context) (string, error) {
 		calls++
-		if calls == 3 {
+		if calls >= 3 {
 			return "", errors.New("control plane unreachable")
 		}
 		return fmt.Sprintf("fresh-%d", calls), nil

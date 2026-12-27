@@ -216,6 +216,12 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 		return RunResult{State: StateFailed, Error: err.Error()}
 	}
 
+	if keeper != nil {
+		keeper.failed = func(err error) {
+			_ = log.append("token.refresh_failed", "", err.Error())
+		}
+	}
+
 	output := RunResult{State: StateSucceeded}
 	results := make([]protocol.StageResult, len(request.Steps))
 	for index, step := range request.Steps {
@@ -362,8 +368,7 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			entry.State = string(StateSucceeded)
 			continue
 		}
-		workspace.Environment = freshToken(ctx, request, workspace.Environment)
-		keeper.started(workspace.Environment)
+		workspace.Environment = keeper.startStep(ctx, workspace.Environment)
 		beforeResult, _ := readControlFile(workspace.Control, "result.md")
 		stderr := &lastLine{}
 		refreshing, stopRefreshing := context.WithCancel(ctx)
@@ -659,30 +664,6 @@ func readControlFileUpTo(directory, name string, limit int64) (string, error) {
 
 // runStep starts one step with sh -c and waits for it. The step gets the
 // prompt on stdin too, so a command such as claude -p can read it there.
-// freshToken swaps a new GitHub token into the step environment, when the
-// run's token came from the control plane and it can make another. If it
-// cannot, the step keeps the token it had, which may still be valid.
-func freshToken(ctx context.Context, request RunRequest, environment []string) []string {
-	if request.GitHubToken == "" || request.RefreshToken == nil {
-		return environment
-	}
-	token, err := request.RefreshToken(ctx)
-	if err != nil || token == "" || strings.ContainsAny(token, "\r\n\x00") {
-		return environment
-	}
-	fresh := make([]string, len(environment))
-	for index, entry := range environment {
-		switch {
-		case strings.HasPrefix(entry, "GH_TOKEN="):
-			entry = "GH_TOKEN=" + token
-		case strings.HasPrefix(entry, "GITHUB_TOKEN="):
-			entry = "GITHUB_TOKEN=" + token
-		}
-		fresh[index] = entry
-	}
-	return fresh
-}
-
 // stepOverrideEnvironment builds a step's environment from the workspace base,
 // replacing any inherited MACHINIST_HARNESS or MACHINIST_MODEL with the step's
 // own overrides (or omitting them when unset), and saying whether turbo mode

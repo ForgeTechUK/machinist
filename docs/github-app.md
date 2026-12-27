@@ -156,6 +156,9 @@ permissions, and Machinist's request fails with the `422` above.
   the run). git's credential helper and the `gh` on the step's PATH read that file on every
   call, so a step may run longer than an hour. `GH_TOKEN` itself is fixed when a process
   starts: a script that calls GitHub for more than an hour should read the file each time.
+- When the control plane can't make a token, the runner tries three more times before the
+  step starts, and every minute while one runs. Until one works, steps use the newest token
+  the run was given. The run's log has a `token.refresh_failed` line for each refusal.
 - Docker and Kubernetes runs keep the token they started with, so there the whole run must
   fit in an hour. Those runners fail a run whose timeout is longer, before it starts, and
   give a run with no timeout the token's hour as its deadline.

@@ -19,8 +19,16 @@ import (
 const TokenFileEnv = "MACHINIST_GITHUB_TOKEN_FILE"
 
 // tokenRefreshEvery is how often a running step's token is replaced: well
-// inside the hour a token lasts.
-var tokenRefreshEvery = 30 * time.Minute
+// inside the hour a token lasts. tokenRetryEvery is how soon it is tried
+// again after the control plane or GitHub could not give one.
+var (
+	tokenRefreshEvery = 30 * time.Minute
+	tokenRetryEvery   = time.Minute
+)
+
+// tokenRetryWaits are the pauses between tries at a new token before a step
+// starts. The step waits for them, so they are short.
+var tokenRetryWaits = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
 
 // tokenKeeper keeps one run's token file. It lives in the run directory,
 // outside the workspace and its control directory, so no checkpoint or
@@ -29,6 +37,8 @@ type tokenKeeper struct {
 	mu      sync.Mutex
 	path    string
 	refresh func(context.Context) (string, error)
+	// failed is told of each refresh that failed; nil tells nobody.
+	failed func(error)
 }
 
 // newTokenKeeper writes the run's first token and a gh that reads the file,
@@ -78,35 +88,74 @@ func (k *tokenKeeper) write(token string) error {
 	return os.Rename(tmp, k.path)
 }
 
-// keepFresh replaces the token every tokenRefreshEvery until ctx ends. A
-// refresh that fails leaves the last token, which may still be valid, and
-// the next tick tries again.
+// renew gets a new token and writes it. A refresh that fails leaves the
+// file as it was: its token may still be valid.
+func (k *tokenKeeper) renew(ctx context.Context) error {
+	token, err := k.refresh(ctx)
+	if err == nil {
+		err = k.write(token)
+	}
+	if err != nil && ctx.Err() == nil && k.failed != nil {
+		k.failed(err)
+	}
+	return err
+}
+
+// keepFresh replaces the token every tokenRefreshEvery until ctx ends, and
+// after a refresh that failed tries again every tokenRetryEvery.
 func (k *tokenKeeper) keepFresh(ctx context.Context) {
 	if k == nil {
 		return
 	}
-	ticker := time.NewTicker(tokenRefreshEvery)
-	defer ticker.Stop()
+	wait := tokenRefreshEvery
 	for {
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
-			if token, err := k.refresh(ctx); err == nil {
-				_ = k.write(token)
-			}
+		case <-timer.C:
+		}
+		wait = tokenRefreshEvery
+		if k.renew(ctx) != nil {
+			wait = min(tokenRetryEvery, tokenRefreshEvery)
 		}
 	}
 }
 
-// started notes the token a step starts with.
-func (k *tokenKeeper) started(environment []string) {
+// startStep returns environment with the token the next step starts with: a
+// new one, tried for a few times, or else the last one the file was given.
+// That one is up to tokenRefreshEvery old. The one already in environment is
+// as old as the step before, and hours later no longer works.
+func (k *tokenKeeper) startStep(ctx context.Context, environment []string) []string {
 	if k == nil {
-		return
+		return environment
 	}
-	if token := lastValue(environment, "GH_TOKEN"); token != "" {
-		_ = k.write(token)
+	for try := 0; k.renew(ctx) != nil && try < len(tokenRetryWaits); try++ {
+		timer := time.NewTimer(tokenRetryWaits[try])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return environment
+		case <-timer.C:
+		}
 	}
+	body, err := os.ReadFile(k.path)
+	if err != nil || len(body) == 0 {
+		return environment
+	}
+	token := string(body)
+	fresh := make([]string, len(environment))
+	for index, entry := range environment {
+		switch {
+		case strings.HasPrefix(entry, "GH_TOKEN="):
+			entry = "GH_TOKEN=" + token
+		case strings.HasPrefix(entry, "GITHUB_TOKEN="):
+			entry = "GITHUB_TOKEN=" + token
+		}
+		fresh[index] = entry
+	}
+	return fresh
 }
 
 func lastValue(environment []string, key string) string {
