@@ -328,7 +328,7 @@ How pause and resume work:
    approved code, and continues from the next step. A job's overall timeout counts **running time
    only** — time spent waiting does not consume the timeout budget.
    A system that owns the gate, such as a merge queue, can instead resume the job from a later
-   step it names, with a JSON payload the step reads from `$MACHINIST_DIR/resume.json`, or end it
+   step it names, or from the step the gate's `resume_on` gives a label, with a JSON payload the step reads from `$MACHINIST_DIR/resume.json`, or end it
    `done` or `cancelled`, with `POST /machinist/jobs/{id}/resume` (see the
    [Run API](run-api.md#follow-and-decide-a-job)).
 4. **Deny, timeout, or cancel:** Denying (with an optional reason), cancelling, or passing
