@@ -533,6 +533,51 @@ test("Board shows the GitHub backlog: Blocked with why, Queued with NEXT UP, and
   assert.deepEqual(posted, [{ repo: "acme/app", number: 12 }]);
 });
 
+test("Bypass block lets a queued issue through while the pull request queue drains, and only then", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  const posted = [];
+  let draining = true;
+  let backlog = { repo: "acme/app", queued: [{ number: 11, title: "First" }, { number: 12, title: "Second" }], blocked: [], human: [] };
+  globalThis.fetch = dom.window.fetch = async (path, options = {}) => {
+    const reply = body => ({ ok: true, status: 200, json: async () => body });
+    if (path === "/api/v1/backlog/bypass") {
+      posted.push(JSON.parse(options.body));
+      backlog = { ...backlog, queued: [backlog.queued[0], { ...backlog.queued[1], bypass: true, next: true }] };
+    }
+    if (path === "/api/v1/fleet/drain") {
+      if (options.method === "DELETE") draining = false;
+      return reply({ on: draining });
+    }
+    if (path.startsWith("/api/v1/backlog")) return reply({ backlogs: [backlog], draining });
+    return reply({ tickets: [], total: 0 });
+  };
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: [], runners: [], loaded: true })));
+
+  const column = () => document.querySelector('[aria-labelledby="board-queued"]');
+  const cards = () => [...column().querySelectorAll(".issue-card")];
+  const bypass = card => [...card.querySelectorAll("button")].find(button => button.textContent.trim() === "Bypass block");
+  await eventually(() => assert.ok(cards().length === 2 && cards().every(bypass), "each queued issue can be let through"));
+  assert.match(column().querySelector(".board-stopped").textContent, /drain/i);
+
+  await act(async () => bypass(cards()[1]).click());
+  await eventually(() => assert.equal(cards()[0].querySelector(".next-up-pill")?.textContent, "NEXT UP"));
+  assert.deepEqual(posted, [{ repo: "acme/app", number: 12 }]);
+  assert.equal(cards()[0].querySelector(".board-card-title").textContent, "Second", "what starts next is on top");
+  assert.equal(bypass(cards()[0]), undefined, "it is already let through");
+  assert.ok(bypass(cards()[1]), "the other still waits");
+  assert.ok(cards()[0].querySelector(".do-next"), "its place in the queue is a separate choice");
+});
+
 test("a Needs you card whose pull request waits for your ok approves it from the board at the commit shown", { timeout: 30000 }, async context => {
   const { dom, cleanup } = setupDOM("board");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
@@ -619,7 +664,10 @@ test("a proposal is approved or rejected, and a question answered, from its card
   assert.deepEqual(posts.pop(), [`/api/v1/tickets/${question.id}/decision`, { ask: "q1", decision: "answer", reason: "Remove it" }]);
 });
 
-test("the board switches turbo mode on and off, and a viewer only sees it while it is on", { timeout: 30000 }, async context => {
+for (const { name, component, path, what } of [
+  { name: "Turbo mode", component: "Turbo", path: "/api/v1/fleet/turbo", what: /Sonnet instead of pi.*by martyn/ },
+  { name: "Drain PR queue mode", component: "DrainQueue", path: "/api/v1/fleet/drain", what: /starts no new work.*by martyn/ },
+]) test(`the board switches ${name} on and off, and a viewer only sees it while it is on`, { timeout: 30000 }, async context => {
   const { dom, cleanup } = setupDOM("board");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   const { createRoot } = await import("react-dom/client");
@@ -631,32 +679,33 @@ test("the board switches turbo mode on and off, and a viewer only sees it while 
   });
   let on = false;
   const switched = [];
-  globalThis.fetch = dom.window.fetch = async (path, options = {}) => {
-    if (path !== "/api/v1/fleet/turbo") return new Response("{}", { status: 404 });
+  globalThis.fetch = dom.window.fetch = async (url, options = {}) => {
+    if (url !== path) return new Response("{}", { status: 404 });
     if (options.method === "PUT" || options.method === "DELETE") {
       switched.push(options.method);
       on = options.method === "PUT";
     }
     return new Response(JSON.stringify({ on, by: "martyn", at: new Date().toISOString() }), { status: 200 });
   };
-  const { Turbo } = await server.ssrLoadModule("/src/turbo.jsx");
-  const toggle = () => document.querySelector('[role="switch"][aria-label="Turbo mode"]');
+  const Switch = (await server.ssrLoadModule("/src/fleet-switch.jsx"))[component];
+  const toggle = () => document.querySelector('[role="switch"]');
   const click = () => act(async () => toggle().dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
 
-  await act(async () => root.render(React.createElement(Turbo, { key: "viewer", canRun: false })));
+  await act(async () => root.render(React.createElement(Switch, { key: "viewer", canRun: false })));
   await act(() => new Promise(resolve => setTimeout(resolve, 40)));
   assert.equal(toggle(), null, "a viewer sees no switch while it is off");
 
-  await act(async () => root.render(React.createElement(Turbo, { key: "admin", canRun: true })));
+  await act(async () => root.render(React.createElement(Switch, { key: "admin", canRun: true })));
   await eventually(() => assert.equal(toggle()?.getAttribute("aria-checked"), "false"));
+  assert.equal(toggle().getAttribute("aria-label"), name);
   await click();
   await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), "true"));
-  assert.match(toggle().title, /Sonnet instead of pi.*by martyn/);
+  assert.match(toggle().title, what);
   await click();
   await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), "false"));
   assert.deepEqual(switched, ["PUT", "DELETE"]);
 
   on = true;
-  await act(async () => root.render(React.createElement(Turbo, { key: "viewer again", canRun: false })));
+  await act(async () => root.render(React.createElement(Switch, { key: "viewer again", canRun: false })));
   await eventually(() => assert.equal(toggle()?.disabled, true, "a viewer sees it is on, and can't switch it"));
 });

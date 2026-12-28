@@ -527,9 +527,32 @@ func TestPollRecordsLabelsAndSurfacesMissingRunsOnLabels(t *testing.T) {
 	}
 }
 
+func TestDrainPRQueueModeReachesTheNextRun(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		method string
+		on     bool
+	}{{http.MethodGet, false}, {http.MethodPut, true}, {http.MethodDelete, false}} {
+		response, body := f.call(t, tc.method, "/api/v1/fleet/drain", f.token, nil)
+		var got tickets.Switch
+		if err := json.Unmarshal(body, &got); response.StatusCode != http.StatusOK || err != nil || got.On != tc.on {
+			t.Fatalf("%s drain = %d %s, err = %v; want on = %v", tc.method, response.StatusCode, body, err, tc.on)
+		}
+		f.assign(t, "drain-"+tc.method)
+		if err := f.server.engine.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		response, body = f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, protocol.PollRequest{Harnesses: []string{protocol.StepsHarness}, Slots: 1})
+		var run runner.RunRequest
+		if err := json.Unmarshal(body, &run); response.StatusCode != http.StatusOK || err != nil || run.Drain != tc.on || run.Turbo {
+			t.Fatalf("poll after %s = %d %s, err = %v; want drain = %v and turbo off", tc.method, response.StatusCode, body, err, tc.on)
+		}
+	}
+}
+
 func TestTurboModeReachesARunnersNextStep(t *testing.T) {
 	f := newFixture(t)
-	turbo := func() (got tickets.Turbo) {
+	turbo := func() (got tickets.Switch) {
 		t.Helper()
 		response, body := f.call(t, http.MethodGet, "/api/v1/fleet/turbo", f.token, nil)
 		if response.StatusCode != http.StatusOK {

@@ -266,6 +266,13 @@ export function capMeter(backlogs = []) {
   return null;
 }
 
+// dispatchStopped is why the last dispatch started nothing, such as a red main
+// or drain PR queue mode, or "" when nothing stopped it.
+export function dispatchStopped(backlogs = []) {
+  const one = (Array.isArray(backlogs) ? backlogs : []).find(one => typeof one?.stopped === "string" && one.stopped);
+  return one ? one.stopped : "";
+}
+
 // Done hides what ended more than doneHideAfter ago, unless asked to show it.
 export const doneHideAfter = 48 * 60 * 60 * 1000;
 

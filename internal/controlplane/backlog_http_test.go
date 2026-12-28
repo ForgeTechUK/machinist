@@ -65,7 +65,24 @@ func TestPrioritiseMovesAnIssueToTheTopAndKeepsTheNextUpCount(t *testing.T) {
 	}
 }
 
-func TestDoNextRefusesAnIssueThatIsNotQueued(t *testing.T) {
+func TestBypassLetsAnIssueThroughInItsPlace(t *testing.T) {
+	b := newBacklogs("")
+	if err := b.put("acme/app", "", json.RawMessage(sampleBacklog)); err != nil {
+		t.Fatal(err)
+	}
+	if !b.bypass("ACME/app", 13) || b.bypass("acme/app", 20) || b.bypass("other/app", 13) {
+		t.Fatal("want 13 let through, and neither a blocked issue nor another repository's")
+	}
+	queued := b.list()[0].Queued
+	if queued[2].Number != 13 || !queued[2].Bypass || !queued[2].Next || queued[0].Bypass {
+		t.Fatalf("queued = %+v, want 13 marked in its place", queued)
+	}
+	if body, _ := json.Marshal(queued[2]); !strings.Contains(string(body), `"bypass":true`) {
+		t.Fatalf("item %s does not say it was let through", body)
+	}
+}
+
+func TestMarkingAnIssueThatIsNotQueuedIsRefused(t *testing.T) {
 	s := &Server{config: config.Config{GitHub: config.GitHub{Repositories: []string{"acme/app"}}}, backlog: newBacklogs("")}
 	if err := s.backlog.put("acme/app", "", json.RawMessage(sampleBacklog)); err != nil {
 		t.Fatal(err)
@@ -78,12 +95,14 @@ func TestDoNextRefusesAnIssueThatIsNotQueued(t *testing.T) {
 		{`{"repo":"acme/app","number":0}`, http.StatusBadRequest},
 		{`{"repo":"acme/app","number":20}`, http.StatusNotFound},
 	} {
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/backlog/next", strings.NewReader(tc.body))
-		r.Header.Set("Content-Type", "application/json")
-		s.doNext(w, r, "test")
-		if w.Code != tc.want {
-			t.Fatalf("%s: status %d, want %d (%s)", tc.body, w.Code, tc.want, w.Body)
+		for name, mark := range map[string]func(http.ResponseWriter, *http.Request, string){"next": s.doNext, "bypass": s.bypassDrain} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/backlog/"+name, strings.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/json")
+			mark(w, r, "test")
+			if w.Code != tc.want {
+				t.Fatalf("%s %s: status %d, want %d (%s)", name, tc.body, w.Code, tc.want, w.Body)
+			}
 		}
 	}
 }

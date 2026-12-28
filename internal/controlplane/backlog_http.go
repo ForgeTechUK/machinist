@@ -16,9 +16,9 @@ import (
 	"github.com/owainlewis/machinist/internal/tickets"
 )
 
-// PriorityLabel is what "Do this next" puts on an issue. The factory's own
-// dispatch reads it and takes the issue first, once it is ready.
-const PriorityLabel = "factory:priority"
+// BypassLabel is what "Bypass block" puts on an issue: the factory's dispatch
+// starts it although drain PR queue mode is on.
+const BypassLabel = "factory:bypass"
 
 // backlogItem is one issue waiting to become a job, as a step reported it in
 // protocol.BacklogFile. Machinist reads only these fields; the rest is kept.
@@ -26,6 +26,7 @@ type backlogItem struct {
 	Number   int                        `json:"number"`
 	Priority bool                       `json:"priority"`
 	Next     bool                       `json:"next"`
+	Bypass   bool                       `json:"bypass"`
 	Extra    map[string]json.RawMessage `json:"-"`
 }
 
@@ -43,6 +44,9 @@ func (b backlogItem) MarshalJSON() ([]byte, error) {
 		out[key] = value
 	}
 	out["number"], out["priority"], out["next"] = b.Number, b.Priority, b.Next
+	if b.Bypass {
+		out["bypass"] = true
+	}
 	return json.Marshal(out)
 }
 
@@ -139,6 +143,24 @@ func (b *backlogs) list() []backlog {
 	return out
 }
 
+// bypass marks a queued issue as let through drain PR queue mode, in its
+// place. It reports whether the issue was queued.
+func (b *backlogs) bypass(repo string, number int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := strings.ToLower(repo)
+	one, ok := b.byRepo[key]
+	at := slices.IndexFunc(one.Queued, func(item backlogItem) bool { return item.Number == number })
+	if !ok || at < 0 {
+		return false
+	}
+	one.Queued = slices.Clone(one.Queued)
+	one.Queued[at].Bypass, one.Queued[at].Next = true, true
+	b.byRepo[key] = one
+	b.save()
+	return true
+}
+
 // prioritise moves a queued issue to the top, marked, keeping how many are
 // next up. It reports whether the issue was queued.
 func (b *backlogs) prioritise(repo string, number int) bool {
@@ -204,7 +226,16 @@ func (s *Server) listBacklog(w http.ResponseWriter, r *http.Request, _ string) {
 		writeJSON(w, http.StatusOK, map[string]any{"backlogs": []backlog{}})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"backlogs": s.withLastRuns(r, s.backlog.list())})
+	s.writeBacklogs(w, r)
+}
+
+// writeBacklogs answers with every backlog, and whether drain PR queue mode
+// holds what is queued in them.
+func (s *Server) writeBacklogs(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"backlogs": s.withLastRuns(r, s.backlog.list()),
+		"draining": s.switchOn(r.Context(), tickets.SwitchDrain),
+	})
 }
 
 // withLastRuns fills in each backlog's LastRun: the newest job from the same
@@ -224,9 +255,21 @@ func (s *Server) withLastRuns(r *http.Request, list []backlog) []backlog {
 	return list
 }
 
-// doNext labels a queued issue PriorityLabel on GitHub, so the next dispatch
-// takes it first, and moves it to the top of the board now.
+// doNext labels a queued issue tickets.PriorityLabel on GitHub, so the next
+// dispatch takes it first, and moves it to the top of the board now.
 func (s *Server) doNext(w http.ResponseWriter, r *http.Request, tokenName string) {
+	s.markQueued(w, r, tokenName, tickets.PriorityLabel, "backlog.do_next", s.backlog.prioritise)
+}
+
+// bypassDrain labels a queued issue BypassLabel on GitHub, so the next dispatch
+// may start it while drain PR queue mode is on, and marks it on the board now.
+func (s *Server) bypassDrain(w http.ResponseWriter, r *http.Request, tokenName string) {
+	s.markQueued(w, r, tokenName, BypassLabel, "backlog.bypass", s.backlog.bypass)
+}
+
+// markQueued labels the queued issue a request names, shows it on the board
+// with mark, and answers with the backlog as it now stands.
+func (s *Server) markQueued(w http.ResponseWriter, r *http.Request, tokenName, label, action string, mark func(repo string, number int) bool) {
 	var request struct {
 		Repo   string `json:"repo"`
 		Number int    `json:"number"`
@@ -243,14 +286,14 @@ func (s *Server) doNext(w http.ResponseWriter, r *http.Request, tokenName string
 		writeError(w, http.StatusNotFound, fmt.Errorf("#%d is not queued in %s's backlog", request.Number, request.Repo))
 		return
 	}
-	if err := s.client.AddLabels(r.Context(), request.Repo, request.Number, []string{PriorityLabel}); err != nil {
+	if err := s.client.AddLabels(r.Context(), request.Repo, request.Number, []string{label}); err != nil {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("label #%d on GitHub: %w", request.Number, err))
 		return
 	}
-	s.backlog.prioritise(request.Repo, request.Number)
+	mark(request.Repo, request.Number)
 	actorID, actorName := s.actorInfo(r, tokenName)
-	s.audit(r, "backlog.do_next", actorID, actorName, fmt.Sprintf("%s#%d", request.Repo, request.Number), "succeeded")
-	writeJSON(w, http.StatusOK, map[string]any{"backlogs": s.withLastRuns(r, s.backlog.list())})
+	s.audit(r, action, actorID, actorName, fmt.Sprintf("%s#%d", request.Repo, request.Number), "succeeded")
+	s.writeBacklogs(w, r)
 }
 
 func (b *backlogs) hasQueued(repo string, number int) bool {

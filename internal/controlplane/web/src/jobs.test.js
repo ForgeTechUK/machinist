@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { failedColumn, jobAsk, decisionLabel, boardColumns, isSentBack, queueAsk, queueOk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, issueRef, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { failedColumn, jobAsk, decisionLabel, boardColumns, isSentBack, queueAsk, queueOk, creditGateStep, matchesQuick, whyNeedsYou, prColumn, queueLabel, capMeter, dispatchStopped, backlogLink, backlogOf, lastDispatch, runningByHarness, creditOf, boardDoneLimit, boardOf, doneHideAfter, showsBacklog, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, issueRef, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -509,4 +509,10 @@ test("a proposal needs you even while the merge queue has the pull request", () 
   assert.equal(failedColumn({ ...ticket, pr_state: "merged", ask }), "done");
   assert.equal(jobAsk({ state: "working", ask }), null);
   assert.equal(decisionLabel({ decision: "approved", under_id: "d_1" }), "Approved as before:");
+});
+
+test("the board says why the last dispatch started nothing", () => {
+  assert.equal(dispatchStopped([{ repo: "a/b" }, { repo: "a/c", stopped: "Drain PR queue mode is on." }]), "Drain PR queue mode is on.");
+  assert.equal(dispatchStopped([{ stopped: "" }]), "");
+  assert.equal(dispatchStopped(undefined), "");
 });

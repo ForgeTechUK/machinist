@@ -306,6 +306,25 @@ Both need `run` scope, and `GET` says whether it is on, who switched it and when
 in the database. It needs a runner built with it, and does nothing on a Docker or Kubernetes runner
 after a run has started: those keep what the run began with.
 
+### Drain PR queue mode
+
+The switch beside Turbo on the Jobs page. While it is on, a pipeline that hands out new work hands
+out none, so the pull requests already open can merge. Jobs already on the board, their fixes and
+merge conflicts carry on. Machinist only passes it on: each step of a run given out while it is on
+has `MACHINIST_DRAIN=1`, and the pipeline decides what that means for it. The board marks the queued
+issues as held and gives each a **Bypass block** button ([the backlog](factory.md)).
+
+No kind of job has a limit of its own, so conflicts and fixes may fill every runner. Whether or not
+the mode is on, a job whose issue was marked "Do this next" (`factory:priority`), or whose pull
+request has `queue:priority`, goes to the next free runner when it is sent back, ahead of other fixes.
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/drain
+curl -X DELETE -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/drain
+```
+
+Scopes and storage are as for turbo mode. The runner that runs the dispatch must be built with it.
+
 ## Low disk
 
 Before it takes a run, a runner checks the free space where its `data_directory` lives. Below

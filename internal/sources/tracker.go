@@ -545,6 +545,7 @@ func (p *Poller) handle(ctx context.Context, assignment Assignment) (handled, er
 		prompt:       trackerPrompt(assignment),
 		preResolved:  true,
 		resolvedVars: resolvedVars,
+		first:        slices.Contains(assignment.Labels, tickets.PriorityLabel),
 	}
 	ticket, created, err := p.Intake.start(ctx, job)
 	if errors.Is(err, ErrInvalidRequest) {
