@@ -92,6 +92,9 @@ type RunRequest struct {
 	// TurboNow, when set, says whether turbo mode is on now. A local runner
 	// sets it, and each step asks as it starts. It is never sent.
 	TurboNow func() bool `json:"-"`
+	// Drain says drain PR queue mode was on when the control plane gave the run
+	// out. Every step of the run sees the same answer, in DrainEnv.
+	Drain bool `json:"drain,omitempty"`
 	// ResumeFromStep, when set, runs checkout (if present), restores
 	// Checkpoint, skips earlier steps, and executes from this step onward.
 	ResumeFromStep string               `json:"resume_from_step,omitempty"`
@@ -100,6 +103,10 @@ type RunRequest struct {
 	// gate, written to protocol.ResumeFile. Empty means none.
 	Resume string `json:"resume,omitempty"`
 }
+
+// DrainEnv, set to 1 in a step's environment, says drain PR queue mode was on
+// when the run was given out: a pipeline that hands out new work hands out none.
+const DrainEnv = "MACHINIST_DRAIN"
 
 // turbo is whether turbo mode is on for a step starting now.
 func (r RunRequest) turbo() bool {

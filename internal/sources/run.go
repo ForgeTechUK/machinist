@@ -144,6 +144,7 @@ type start struct {
 	// preResolved skips re-looking up the preset and resolving its vars when
 	// the caller (such as Poller) has already validated against Intake.
 	preResolved  bool
+	first        bool // the issue is marked to go first
 	resolvedVars map[string]string
 }
 
@@ -214,6 +215,7 @@ func (i *Intake) start(ctx context.Context, job start) (tickets.Ticket, bool, er
 		MergeSHA:       job.mergeSHA,
 		CreatedBy:      job.by,
 		SourceKey:      job.key,
+		First:          job.first,
 	})
 }
 

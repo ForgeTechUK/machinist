@@ -202,6 +202,7 @@ CREATE TABLE IF NOT EXISTS leader_leases (
   lease_expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS credit_leads (pool TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fleet_drain (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions (
   id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, repo TEXT NOT NULL, decision TEXT NOT NULL, title TEXT NOT NULL,
   commands TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL, decided_at TEXT NOT NULL,
@@ -437,6 +438,8 @@ type NewTicket struct {
 	MergeSHA       string
 	CreatedBy      string
 	SourceKey      string
+	// First says a person marked the work to go first (PriorityLabel).
+	First bool
 }
 
 // Input is new text for an existing ticket. SourceKey makes it idempotent.
@@ -567,7 +570,7 @@ func openSQLite(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = addColumns(db, "tickets", "pr_state TEXT", "pr_state_at TEXT", "shipping TEXT", "pr_labels TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err = addColumns(db, "tickets", "pr_state TEXT", "pr_state_at TEXT", "shipping TEXT", "pr_labels TEXT NOT NULL DEFAULT ''", "do_first INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -1180,6 +1183,11 @@ func (s *Store) CreateTicket(ctx context.Context, request NewTicket) (Ticket, bo
 		}
 		if _, err = tx.ExecContext(ctx, insertQuery, id, request.Source, origin, SourceURL(request.SourceURL), request.Repo, request.BaseBranch, nullableInt(request.IssueNumber), request.Title, StateWorking, request.Agent, request.Harness, request.Model, strings.Join(runsOn, ","), encodedVars, request.ParentTicketID, request.MergeSHA, request.CreatedBy, stamp(now), stamp(now)); err != nil {
 			return err
+		}
+		if request.First {
+			if _, err = tx.ExecContext(ctx, `UPDATE tickets SET do_first=1 WHERE id=?`, id); err != nil {
+				return err
+			}
 		}
 		if err = insertEntry(ctx, tx, id, EntryRequest, request.CreatedBy, request.Body, request.SourceKey, now); err != nil {
 			return err
@@ -2670,7 +2678,23 @@ const maxClaimRetries = 32
 
 var errClaimContended = errors.New("claim contended")
 
-// ClaimRun gives the oldest queued run of the highest rank (QueueRankedRun) for
+const (
+	// PriorityLabel on an issue marks its work to go first: "Do this next" on
+	// the board puts it there. The factory's own dispatch orders on it, and
+	// a job started from an issue that has it keeps it (NewTicket.First).
+	PriorityLabel = "factory:priority"
+	// QueuePriorityLabel on a pull request puts it at the front of the merge queue.
+	QueuePriorityLabel = "queue:priority"
+)
+
+// claimOrder is the order queued runs are handed out in: by rank, and among
+// the ranked ones, which finish work already on the board, first those marked
+// to go first, by their issue or by their pull request now. New work marked
+// so doesn't pass them: dispatch already took it first.
+const claimOrder = `CASE WHEN priority>0 AND EXISTS (SELECT 1 FROM tickets t WHERE t.id=runs.ticket_id
+	AND (t.do_first=1 OR ','||t.pr_labels||',' LIKE '%,` + QueuePriorityLabel + `,%')) THEN 1 ELSE 0 END DESC, priority DESC, seq ASC, id ASC`
+
+// ClaimRun gives the first queued run in claimOrder (QueueRankedRun ranks it) for
 // these harnesses whose ticket accept allows to a runner, and marks waiting input as read by it. A nil accept
 // allows every ticket. It returns nil when no such run is queued.
 func (s *Store) ClaimRun(ctx context.Context, runner string, harnesses []string, leaseUntil time.Time, accept func(Ticket) bool) (*Claim, error) {
@@ -2682,7 +2706,7 @@ func (s *Store) ClaimRun(ctx context.Context, runner string, harnesses []string,
 	for _, harness := range harnesses {
 		arguments = append(arguments, harness)
 	}
-	selectQuery := `SELECT ` + runColumns + ` FROM runs WHERE status=? AND kind='agent' AND harness IN (` + placeholders + `) ORDER BY priority DESC, seq ASC, id ASC`
+	selectQuery := `SELECT ` + runColumns + ` FROM runs WHERE status=? AND kind='agent' AND harness IN (` + placeholders + `) ORDER BY ` + claimOrder
 
 	for range maxClaimRetries {
 		candidate, err := firstAccepted(ctx, s.q(), selectQuery, arguments, accept)

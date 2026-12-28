@@ -4,11 +4,12 @@ import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
 import { AgentBadges } from "./agent-badge.jsx";
+import { DrainQueue, Turbo } from "./fleet-switch.jsx";
 import { HarnessMark } from "./harness-mark.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
-  backlogLink, backlogOf, capMeter, lastDispatch, queueLabel, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, issueRef, jobAsk, jobState, listPageSize,
+  backlogLink, backlogOf, capMeter, dispatchStopped, lastDispatch, queueLabel, runningByHarness, creditOf, boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, issueRef, jobAsk, jobState, listPageSize,
   mergeGateRisk, newestFirst, orderSources, paginationOf, personAsk, queueAsk, quickCounts, quickFilters, runningJobs,
   showsBacklog, sourceLabel, sourceLink, sourcesOf, ticketsPath,
 } from "./jobs.js";
@@ -17,7 +18,6 @@ import { Approve, useMergeQueue } from "./approve-ok.jsx";
 import { PRChip } from "./pr-chip.jsx";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
-import { Turbo } from "./turbo.jsx";
 import { Source } from "./source-mark.jsx";
 import { createStatusLoader } from "./status-loader.js";
 
@@ -154,14 +154,16 @@ function isStale(item) {
 
 // IssueCard is a GitHub issue the factory has not started: queued, with a
 // NEXT UP pill when the next dispatch takes it, or blocked, with why.
-function IssueCard({ item, blocked, human, canRun, onDoNext, pending }) {
+function IssueCard({ item, blocked, human, canRun, draining, onDoNext, onBypass, pending }) {
   const href = backlogLink(item.repo, item);
   const blockers = Array.isArray(item.blocked_by) ? item.blocked_by.filter(n => Number.isInteger(n) && n > 0) : [];
   const first = !blocked && item.priority && item.next;
-  return <li className="board-card issue-card" data-state={human ? "human" : blocked ? "blocked" : "backlog"} data-next={item.next || undefined}>
+  const held = !blocked && draining && !item.bypass;
+  return <li className="board-card issue-card" data-state={human ? "human" : blocked ? "blocked" : "backlog"} data-next={(!held && item.next) || undefined}>
     <div className="board-card-top">
       <CardRepo source="github" repo={item.repo} number={`#${item.number}`} href={href} />
-      {!blocked && item.next && <span className="next-up-pill">NEXT UP</span>}
+      {!blocked && !held && item.next && <span className="next-up-pill">NEXT UP</span>}
+      {held && <CirclePause className="size-3 issue-lock" aria-label="Held while the PR queue drains" />}
       {blocked && (human ? <UserRound className="size-3 issue-lock" aria-label="Needs a human" /> : <Lock className="size-3 issue-lock" aria-label="Blocked" />)}
     </div>
     {href
@@ -171,18 +173,23 @@ function IssueCard({ item, blocked, human, canRun, onDoNext, pending }) {
       {blockers.length > 0 && <span className="issue-blockers">Blocked by {blockers.map((n, i) => <React.Fragment key={n}>{i > 0 && ", "}<a href={`https://github.com/${item.repo}/issues/${n}`} target="_blank" rel="noreferrer">#{n}</a></React.Fragment>)}</span>}
       {item.reason && <span className="issue-why" title={item.reason}>{item.reason}</span>}
     </div>}
-    {(item.epic || (!blocked && canRun && !first)) && <div className="board-card-foot">
+    {(item.epic || (!blocked && canRun && (!first || held))) && <div className="board-card-foot">
       {item.epic ? <span className="preset-badge" title={item.epic_title ? `Epic #${item.epic}: ${item.epic_title}` : `Epic #${item.epic}`}>epic #{item.epic}</span> : null}
-      {!blocked && canRun && !first && <button type="button" className="do-next" disabled={pending} onClick={() => onDoNext(item)}>{pending ? "Moving…" : "Do this next"}</button>}
+      {!blocked && canRun && (!first || held) && <span className="issue-acts">
+        {!first && <button type="button" className="do-next" disabled={Boolean(pending)} onClick={() => onDoNext(item)}>{pending === "next" ? "Moving…" : "Do this next"}</button>}
+        {held && <button type="button" className="do-next" disabled={Boolean(pending)} title="Let the factory start this while the PR queue drains" onClick={() => onBypass(item)}>{pending === "bypass" ? "Bypassing…" : "Bypass block"}</button>}
+      </span>}
     </div>}
   </li>;
 }
+
+const drainNote = "The PR queue is draining, so nothing here starts unless you press Bypass block.";
 
 // JobBoard shows the same jobs as columns, so what is waiting and what is
 // running can be read at a glance. Blocked and the foot of Queued are GitHub
 // issues not started yet. Done is capped to the 20 most recent jobs, and
 // hides what ended more than 48 hours ago unless asked to show it.
-function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, backlogs, canRun, canApprove, onSignedOut, onDoNext, pendingNext, showHidden, onShowHidden }) {
+function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, backlogs, canRun, canApprove, onSignedOut, draining, onDoNext, onBypass, pendingIssue, showHidden, onShowHidden }) {
   const ticking = useNow(running.size > 0);
   const now = Math.max(ticking, Date.now());
   const [queue, reloadQueue] = useMergeQueue(tickets.some(ticket => ticket.pr_number && /(^|,)needs-/.test(Array.isArray(ticket.pr_labels) ? ticket.pr_labels.join(",") : "")));
@@ -192,6 +199,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
   const issues = backlog || { queued: [], blocked: [], human: [] };
   const issueKey = item => `${item.repo}#${item.number}`;
   const meter = capMeter(backlogs);
+  const stopped = draining ? drainNote : dispatchStopped(backlogs);
   return <div className="board-wrap">
     {meter && <p className="cap-meter" role="status">
       <strong>{meter.live} live / {meter.cap}</strong>
@@ -204,10 +212,11 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, backlog, 
       const count = column.key === "done" ? (showHidden || board.doneHidden === 0 ? totalDone : board.done.length) : cards.length + issueCards.length;
       return <section key={column.key} className="board-column" aria-labelledby={`board-${column.key}`}>
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
+        {column.key === "queued" && stopped && <p className="board-stopped" role="status" title={stopped}><CirclePause className="size-3" aria-hidden="true" /><span>{stopped}</span></p>}
         {cards.length + issueCards.length
           ? <ul className="board-cards">
             {cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || column.key === "sent_back" || job.state === "failed" || job.state === "waiting_for_ci" || job.state === "waiting_for_credit"} progress={progress.get(job.ticket.id)} now={now} ask={column.key === "needs_you" && canApprove ? queueAsk(job.ticket, queue) : null} question={column.key === "needs_you" && canApprove ? jobAsk(job.ticket) : null} onApproved={reloadQueue} onSignedOut={onSignedOut} />)}
-            {(column.key === "human" ? issueCards.filter(item => !item.claimed) : issueCards).map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked" || column.key === "human"} human={column.key === "human"} canRun={canRun} onDoNext={onDoNext} pending={pendingNext === issueKey(item)} />)}
+            {(column.key === "human" ? issueCards.filter(item => !item.claimed) : issueCards).map(item => <IssueCard key={issueKey(item)} item={item} blocked={column.key === "blocked" || column.key === "human"} human={column.key === "human"} canRun={canRun} draining={draining} onDoNext={onDoNext} onBypass={onBypass} pending={pendingIssue?.key === issueKey(item) ? pendingIssue.act : ""} />)}
             {column.key === "human" && [["Stale claim?", item => item.claimed && isStale(item)], ["Elsewhere", item => item.claimed && !isStale(item)]].map(([label, match]) => issueCards.some(match) && <React.Fragment key={label}>
               <li className="board-subhead" aria-hidden="true">{label}</li>
               {issueCards.filter(match).map(item => <IssueCard key={issueKey(item)} item={item} blocked human canRun={canRun} onDoNext={onDoNext} pending={false} />)}
@@ -351,8 +360,9 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
   const [showHidden, setShowHidden] = useState(() => savedFlag(hiddenKey));
   const [showQuiet, setShowQuiet] = useState(() => savedFlag(quietKey));
   const [fetchedBacklogs, setFetchedBacklogs] = useState([]);
-  const [pendingNext, setPendingNext] = useState("");
-  const [nextError, setNextError] = useState("");
+  const [draining, setDraining] = useState(false);
+  const [pendingIssue, setPendingIssue] = useState(null);
+  const [markError, setMarkError] = useState("");
   const [source, setSource] = useState("");
   const [quick, setQuick] = useState("");
   const [page, setPage] = useState(0);
@@ -446,7 +456,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     const load = async () => {
       try {
         const data = await api("/api/v1/backlog");
-        if (!stopped) setFetchedBacklogs(Array.isArray(data?.backlogs) ? data.backlogs : []);
+        if (!stopped) takeBacklogs(data);
       } catch (failure) {
         if (failure instanceof SignedOutError) onSignedOutRef.current?.();
       }
@@ -456,18 +466,23 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [backlogs]);
 
-  async function doNext(item) {
-    const key = `${item.repo}#${item.number}`;
-    setPendingNext(key);
-    setNextError("");
+  function takeBacklogs(data) {
+    setFetchedBacklogs(Array.isArray(data?.backlogs) ? data.backlogs : []);
+    setDraining(data?.draining === true);
+  }
+
+  // mark tells the factory about a queued issue: act is next ("Do this next")
+  // or bypass ("Bypass block").
+  async function mark(item, act) {
+    setPendingIssue({ key: `${item.repo}#${item.number}`, act });
+    setMarkError("");
     try {
-      const data = await api("/api/v1/backlog/next", { method: "POST", body: { repo: item.repo, number: item.number } });
-      if (Array.isArray(data?.backlogs)) setFetchedBacklogs(data.backlogs);
+      takeBacklogs(await api(`/api/v1/backlog/${act}`, { method: "POST", body: { repo: item.repo, number: item.number } }));
     } catch (failure) {
       if (failure instanceof SignedOutError) onSignedOutRef.current?.();
-      else setNextError(failure.message);
+      else setMarkError(`${act === "bypass" ? "Bypass block" : "Do this next"} failed: ${failure.message}`);
     } finally {
-      setPendingNext("");
+      setPendingIssue(null);
     }
   }
 
@@ -584,7 +599,10 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
         {showRefreshing && <span className="page-refresh" role="status" aria-label="Refreshing Jobs" title="Refreshing"><RefreshCw className="size-3.5 state-working" aria-hidden="true" /></span>}
       </div>
       <div className="page-actions">
-        {!controlled && <Turbo canRun={canRun} onSignedOut={onSignedOut} />}
+        {!controlled && <>
+          <DrainQueue canRun={canRun} onSwitched={setDraining} onSignedOut={onSignedOut} />
+          <Turbo canRun={canRun} onSignedOut={onSignedOut} />
+        </>}
         <div className="range" role="group" aria-label="Show jobs as">
           <button type="button" aria-pressed={view === "board"} onClick={() => choose("board")}><Columns3 className="size-3.5" aria-hidden="true" />Board</button>
           <button type="button" aria-pressed={view === "list"} onClick={() => choose("list")}><List className="size-3.5" aria-hidden="true" />List</button>
@@ -593,7 +611,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
       </div>
     </header>
     {pageError && <ErrorBanner message={pageError} onRetry={controlled ? onRetry : retryFetch} retrying={retrying} />}
-    {nextError && <ErrorBanner message={`Do this next failed: ${nextError}`} />}
+    {markError && <ErrorBanner message={markError} />}
     {coldLoading && <JobsSkeleton view={view} />}
     {isLoaded && !hasAnyJobs && !pageError && <JobsEmpty canRun={canRun} />}
     {hasAnyJobs && <JobFilters counts={counts} sources={sources} source={source} quick={quick} onSource={changeSource} onQuick={changeQuick}>
@@ -607,7 +625,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     {isLoaded && <div className="page-updating" data-refreshing={showRefreshing || undefined}>
       {hasAnyJobs && shownCount === 0 && <p className="empty">No jobs match these filters. <button type="button" className="link-button" onClick={() => { changeSource(""); changeQuick(""); }}>Show all jobs</button></p>}
       {shownCount > 0 && (view === "board"
-        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} backlog={backlog} backlogs={backlogs !== undefined ? backlogs : fetchedBacklogs} canRun={canRun} canApprove={role === "admin"} onSignedOut={onSignedOut} onDoNext={doNext} pendingNext={pendingNext} showHidden={showHidden} onShowHidden={toggleHidden} />
+        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} backlog={backlog} backlogs={backlogs !== undefined ? backlogs : fetchedBacklogs} canRun={canRun} canApprove={role === "admin"} onSignedOut={onSignedOut} draining={draining} onDoNext={item => mark(item, "next")} onBypass={item => mark(item, "bypass")} pendingIssue={pendingIssue} showHidden={showHidden} onShowHidden={toggleHidden} />
         : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} />)}
     </div>}
   </div>;

@@ -1876,6 +1876,42 @@ func TestClaimRunGivesARankedRunFirstAndOldestFirstWithinARank(t *testing.T) {
 	}
 }
 
+// Work sent back that a person marked, on its issue or its pull request, is the
+// next a runner takes, however long the other fixes have waited; new work so
+// marked still waits for the fixes.
+func TestClaimRunGivesMarkedFixesBeforeTheRest(t *testing.T) {
+	store := openStore(t)
+	queue := func(name string, first bool, rank int) string {
+		t.Helper()
+		ticket, _, err := store.CreateTicket(t.Context(), NewTicket{Source: "api", Repo: "acme/app", Title: name, Body: name, Agent: "bug-fix", SourceKey: "api:" + name, First: first})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.QueueRankedRun(t.Context(), ticket.ID, "claude", func(string) int { return rank }); err != nil {
+			t.Fatal(err)
+		}
+		return ticket.ID
+	}
+	newMarked := queue("new, marked", true, 0)
+	fix := queue("fix", false, 9)
+	byPR := queue("fix, its pull request marked", false, 3)
+	byIssue := queue("fix, its issue marked", true, 5)
+	if _, err := store.q().ExecContext(t.Context(), `UPDATE tickets SET pr_labels='queue:done,queue:priority' WHERE id=?`, byPR); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for range 4 {
+		claim, err := store.ClaimRun(t.Context(), "runner-1", []string{"claude"}, time.Now().Add(time.Minute), nil)
+		if err != nil || claim == nil {
+			t.Fatalf("claim = %+v, err = %v", claim, err)
+		}
+		order = append(order, claim.Ticket.ID)
+	}
+	if want := []string{byIssue, byPR, fix, newMarked}; !slices.Equal(order, want) {
+		t.Fatalf("claimed %v, want %v", order, want)
+	}
+}
+
 // A failed job with work left in it, a question for a person or an open pull
 // request, stays on the board however many jobs ended after it. One whose
 // pull request merged, or that failed weeks ago, is an ended job like any other.

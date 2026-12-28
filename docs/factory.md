@@ -783,7 +783,11 @@ at the foot of **Queued**, in the order they will be taken, with a **NEXT UP**
 pill on those the next run takes. **Do this next** (`POST /api/v1/backlog/next`
 with `{"repo", "number"}`, run scope) labels the issue `factory:priority` on
 GitHub and moves it to the top; the factory's dispatch takes labelled issues
-first.
+first, and a job started from one keeps its place at the front whenever it is
+sent back. While [drain PR queue mode](runners.md#drain-pr-queue-mode) is on, a
+queued issue also has **Bypass block** (`POST /api/v1/backlog/bypass`, the same
+body and scope): it labels the issue `factory:bypass`, and the next dispatch may
+start it although the mode is on.
 
 ### PR Steward
 

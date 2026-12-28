@@ -668,10 +668,10 @@ func readControlFileUpTo(directory, name string, limit int64) (string, error) {
 // replacing any inherited MACHINIST_HARNESS or MACHINIST_MODEL with the step's
 // own overrides (or omitting them when unset), and saying whether turbo mode
 // is on. A step keeps what it started with.
-func stepOverrideEnvironment(base []string, step Step, turbo bool) []string {
+func stepOverrideEnvironment(base []string, step Step, turbo, drain bool) []string {
 	env := make([]string, 0, len(base)+3)
 	for _, entry := range base {
-		if strings.HasPrefix(entry, "MACHINIST_HARNESS=") || strings.HasPrefix(entry, "MACHINIST_MODEL=") || strings.HasPrefix(entry, harness.TurboEnv+"=") {
+		if strings.HasPrefix(entry, "MACHINIST_HARNESS=") || strings.HasPrefix(entry, "MACHINIST_MODEL=") || strings.HasPrefix(entry, harness.TurboEnv+"=") || strings.HasPrefix(entry, DrainEnv+"=") {
 			continue
 		}
 		env = append(env, entry)
@@ -684,6 +684,9 @@ func stepOverrideEnvironment(base []string, step Step, turbo bool) []string {
 	}
 	if turbo {
 		env = append(env, harness.TurboEnv+"=1")
+	}
+	if drain {
+		env = append(env, DrainEnv+"=1")
 	}
 	return env
 }
@@ -716,7 +719,7 @@ func runStep(ctx context.Context, request RunRequest, step Step, workspace Works
 		return Result{}, err
 	}
 	return Execute(ctx, Options{
-		Environment:   stepOverrideEnvironment(workspace.Environment, step, request.turbo()),
+		Environment:   stepOverrideEnvironment(workspace.Environment, step, request.turbo(), request.Drain),
 		Prompt:        request.Prompt,
 		RunID:         request.RunID,
 		Command:       Command{Name: step.Name, Args: []string{"sh", "-e", "-c", step.Run}, Timeout: timeout, IdleTimeout: idle},

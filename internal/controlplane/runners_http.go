@@ -52,7 +52,8 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request, tokenName string) 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	run.Turbo = s.turboOn(r.Context())
+	run.Turbo = s.switchOn(r.Context(), tickets.SwitchTurbo)
+	run.Drain = s.switchOn(r.Context(), tickets.SwitchDrain)
 	writeJSON(w, http.StatusOK, run)
 }
 
@@ -150,42 +151,40 @@ func (s *Server) resumeFleet(w http.ResponseWriter, r *http.Request, _ string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// turboOn is whether turbo mode is on. A store that can't say reads as off:
-// the work still runs, only slower.
-func (s *Server) turboOn(ctx context.Context) bool {
-	turbo, err := s.store.Turbo(ctx)
+// switchOn is whether a fleet switch is on. A store that can't say reads as
+// off: the work still runs, only slower, or with new work beside it.
+func (s *Server) switchOn(ctx context.Context, name tickets.FleetSwitch) bool {
+	got, err := s.store.Switch(ctx, name)
 	if err != nil {
-		fmt.Fprintf(s.log, "machinist: read turbo mode: %v\n", err)
+		fmt.Fprintf(s.log, "machinist: read %s: %v\n", name, err)
 	}
-	return turbo.On
+	return got.On
 }
 
-// getTurbo says whether turbo mode is on, who last switched it and when.
-func (s *Server) getTurbo(w http.ResponseWriter, r *http.Request, _ string) {
-	turbo, err := s.store.Turbo(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+// getSwitch says whether a fleet switch is on, who last switched it and when.
+func (s *Server) getSwitch(name tickets.FleetSwitch) func(http.ResponseWriter, *http.Request, string) {
+	return func(w http.ResponseWriter, r *http.Request, _ string) {
+		got, err := s.store.Switch(r.Context(), name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, got)
 	}
-	writeJSON(w, http.StatusOK, turbo)
 }
 
-// setTurbo switches turbo mode. On, each step that starts runs on Sonnet where
-// it would have run on pi; the steps running now carry on as they are.
-func (s *Server) setTurbo(on bool) func(http.ResponseWriter, *http.Request, string) {
-	action := "turbo.off"
-	if on {
-		action = "turbo.on"
-	}
+// setSwitch switches a fleet switch, and records it as action, such as
+// turbo.on. The steps running now carry on as they are.
+func (s *Server) setSwitch(name tickets.FleetSwitch, on bool, action string) func(http.ResponseWriter, *http.Request, string) {
 	return func(w http.ResponseWriter, r *http.Request, tokenName string) {
 		actorID, actorName := s.actorInfo(r, tokenName)
-		turbo, err := s.store.SetTurbo(r.Context(), on, actorName)
+		got, err := s.store.SetSwitch(r.Context(), name, on, actorName)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 		s.audit(r, action, actorID, actorName, "fleet", "succeeded")
-		writeJSON(w, http.StatusOK, turbo)
+		writeJSON(w, http.StatusOK, got)
 	}
 }
 
@@ -348,7 +347,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, tokenName str
 	if err != nil {
 		fmt.Fprintf(s.log, "machinist: read the fleet's pause: %v\n", err)
 	}
-	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel, Park: pause != nil && pause.Mode == pauseSteps, Turbo: s.turboOn(r.Context())})
+	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel, Park: pause != nil && pause.Mode == pauseSteps, Turbo: s.switchOn(r.Context(), tickets.SwitchTurbo)})
 }
 
 // stepCheckpoint keeps the state one of the runner's own running runs saved

@@ -429,6 +429,13 @@ var postgresMigrations = []postgresMigration{
 			`CREATE TABLE IF NOT EXISTS credit_leads (pool TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0)`,
 		},
 	},
+	{
+		version: 22,
+		statements: []string{
+			`CREATE TABLE IF NOT EXISTS fleet_drain (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL)`,
+			`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS do_first INTEGER NOT NULL DEFAULT 0`,
+		},
+	},
 }
 
 func postgresMaxOpenConns() (int, error) {
