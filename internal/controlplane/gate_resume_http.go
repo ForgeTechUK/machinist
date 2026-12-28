@@ -15,16 +15,18 @@ import (
 	"github.com/owainlewis/machinist/internal/tickets"
 )
 
-// errBadResume is a resume call that names no step, an unknown one, or a
+// errBadResume is a resume call that names no step or label, an unknown step, or a
 // payload it can't carry.
 var errBadResume = errors.New("invalid resume call")
 
 // resumeCall is the body of POST /machinist/jobs/{id}/resume: the step to
 // resume a job waiting at a gate from, with a payload for it, or the end to
-// give the job instead.
+// give the job instead. A caller that doesn't know the pipeline gives a label
+// in place of the step: the gate's own resume_on says which step it means.
 type resumeCall struct {
-	Step string `json:"step"`
-	End  string `json:"end"`
+	Step  string `json:"step"`
+	Label string `json:"label"`
+	End   string `json:"end"`
 	// Payload is any JSON. The resumed run finds it in protocol.ResumeFile.
 	Payload json.RawMessage `json:"payload"`
 	Reason  string          `json:"reason"`
@@ -60,8 +62,9 @@ func (s *Server) resumeGateCall(w http.ResponseWriter, r *http.Request, tokenNam
 		refuse(http.StatusBadRequest, err)
 		return
 	}
-	ticket, err := s.checkResumeCall(r.Context(), id, call)
+	ticket, step, err := s.checkResumeCall(r.Context(), id, call)
 	if err == nil {
+		call.Step = step
 		ticket, err = s.applyResumeCall(r.Context(), ticket, tokenName, call)
 	}
 	if err != nil {
@@ -88,20 +91,24 @@ func readResumeCall(w http.ResponseWriter, r *http.Request) (resumeCall, error) 
 	if err != nil {
 		return call, fmt.Errorf("%w: invalid request body: %v", errBadResume, err)
 	}
-	call.Step, call.End = strings.TrimSpace(call.Step), strings.TrimSpace(call.End)
+	call.Step, call.Label, call.End = strings.TrimSpace(call.Step), strings.TrimSpace(call.Label), strings.TrimSpace(call.End)
 	call.Reason = normalizeGateReason(call.Reason)
 	if bytes.Equal(bytes.TrimSpace(call.Payload), []byte("null")) {
 		call.Payload = nil
 	}
+	given := 0
+	for _, value := range []string{call.Step, call.Label, call.End} {
+		if value != "" {
+			given++
+		}
+	}
 	switch {
-	case call.Step != "" && call.End != "":
-		return call, fmt.Errorf("%w: give step or end, not both", errBadResume)
-	case call.Step == "" && call.End == "":
-		return call, fmt.Errorf("%w: give step or end", errBadResume)
+	case given != 1:
+		return call, fmt.Errorf("%w: give one of step, label or end", errBadResume)
 	case call.End != "" && call.End != tickets.StateDone && call.End != tickets.StateCancelled:
 		return call, fmt.Errorf("%w: end must be %q or %q", errBadResume, tickets.StateDone, tickets.StateCancelled)
 	case call.End != "" && len(call.Payload) > 0:
-		return call, fmt.Errorf("%w: a payload goes with step, not end", errBadResume)
+		return call, fmt.Errorf("%w: a payload goes with step or label, not end", errBadResume)
 	case len(call.Payload) > protocol.MaxControlFileBytes:
 		return call, fmt.Errorf("%w: payload is larger than %d bytes", errBadResume, protocol.MaxControlFileBytes)
 	}
@@ -109,41 +116,52 @@ func readResumeCall(w http.ResponseWriter, r *http.Request) (resumeCall, error) 
 }
 
 // checkResumeCall returns the job a call may resume: one waiting at a gate
-// of its pipeline, resumed from a step that comes after that gate.
-func (s *Server) checkResumeCall(ctx context.Context, id string, call resumeCall) (tickets.Ticket, error) {
+// of its pipeline, with the step to resume it from: the one the call names, or
+// the one the gate's resume_on gives for its label, and a step that comes
+// after that gate. An end has no step.
+func (s *Server) checkResumeCall(ctx context.Context, id string, call resumeCall) (tickets.Ticket, string, error) {
 	ticket, err := s.store.Ticket(ctx, id)
 	if err != nil {
-		return ticket, err
+		return ticket, "", err
 	}
 	if ticket.State != tickets.StateWaiting || ticket.Gate == nil || ticket.Gate.Step == "" {
-		return ticket, fmt.Errorf("%w: job %s is %s", tickets.ErrNotWaiting, ticket.ID, ticket.State)
+		return ticket, "", fmt.Errorf("%w: job %s is %s", tickets.ErrNotWaiting, ticket.ID, ticket.State)
 	}
 	gateStep := ticket.Gate.Step
 	if _, credit := ticket.Gate.CreditStep(); credit {
-		return ticket, fmt.Errorf("%w: job %s waits for model credit, not at a gate", errGateUnresumable, ticket.ID)
+		return ticket, "", fmt.Errorf("%w: job %s waits for model credit, not at a gate", errGateUnresumable, ticket.ID)
 	}
-	if call.Step == "" {
-		return ticket, nil
+	if call.End != "" {
+		return ticket, "", nil
 	}
 	loaded := s.state().factory
 	if loaded == nil {
-		return ticket, fmt.Errorf("%w: pipeline %q is no longer in the factory", errGateUnresumable, ticket.Agent)
+		return ticket, "", fmt.Errorf("%w: pipeline %q is no longer in the factory", errGateUnresumable, ticket.Agent)
 	}
 	preset, ok := loaded.Preset(ticket.Agent)
 	if !ok {
-		return ticket, fmt.Errorf("%w: pipeline %q is no longer in the factory", errGateUnresumable, ticket.Agent)
+		return ticket, "", fmt.Errorf("%w: pipeline %q is no longer in the factory", errGateUnresumable, ticket.Agent)
 	}
 	gateIdx := presetStepIndex(preset, gateStep)
 	if gateIdx < 0 {
-		return ticket, fmt.Errorf("%w: gate step %q is no longer in pipeline %q", errGateUnresumable, gateStep, ticket.Agent)
+		return ticket, "", fmt.Errorf("%w: gate step %q is no longer in pipeline %q", errGateUnresumable, gateStep, ticket.Agent)
 	}
-	switch stepIdx := presetStepIndex(preset, call.Step); {
+	step := call.Step
+	if call.Label != "" {
+		if gate := preset.Steps[gateIdx].Gate; gate != nil {
+			step = gate.ResumeOn[call.Label]
+		}
+		if step == "" {
+			return ticket, "", fmt.Errorf("%w: gate %q has no resume_on for %q", errGateUnresumable, gateStep, call.Label)
+		}
+	}
+	switch stepIdx := presetStepIndex(preset, step); {
 	case stepIdx < 0:
-		return ticket, fmt.Errorf("%w: step %q is not in pipeline %q", errBadResume, call.Step, ticket.Agent)
+		return ticket, "", fmt.Errorf("%w: step %q is not in pipeline %q", errBadResume, step, ticket.Agent)
 	case stepIdx <= gateIdx:
-		return ticket, fmt.Errorf("%w: step %q does not come after gate %q", errBadResume, call.Step, gateStep)
+		return ticket, "", fmt.Errorf("%w: step %q does not come after gate %q", errBadResume, step, gateStep)
 	}
-	return ticket, nil
+	return ticket, step, nil
 }
 
 // applyResumeCall resumes or ends a job checkResumeCall passed. The store

@@ -178,6 +178,30 @@ func TestResumeCallResumesAJobAtANamedStepWithAPayload(t *testing.T) {
 	}
 }
 
+// The merge queue kept its own list of which step each gate sends a conflict
+// to, and a pipeline that gained steps left it behind: a job's first conflict
+// went to the step that gives up. A label leaves the choice to the gate.
+func TestResumeCallWithALabelTakesTheGatesOwnStep(t *testing.T) {
+	f := newFixture(t)
+	f.useFactory(queueFactory())
+	queueToken := f.newScopedToken(t, "merge-queue", tickets.ScopeRun)
+	waiting := pauseAt(t, f, "queue-label", "queue")
+
+	resp, body := f.call(t, http.MethodPost, "/machinist/jobs/"+waiting.ID+"/resume", queueToken, map[string]any{
+		"label": "queue:failed", "payload": map[string]any{"batch": 12}, "reason": "batch 12 failed",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resume = %d: %s", resp.StatusCode, body)
+	}
+	if _, err := f.store.QueueRun(t.Context(), waiting.ID, protocol.StepsHarness); err != nil {
+		t.Fatal(err)
+	}
+	runReq, err := f.server.engine.Assign(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false)
+	if err != nil || runReq == nil || runReq.ResumeFromStep != "fix-1" || runReq.Resume != `{"batch":12}` {
+		t.Fatalf("assign = %+v, %v; want fix-1 with the payload", runReq, err)
+	}
+}
+
 func TestResumeCallEndsAJobDoneOrCancelled(t *testing.T) {
 	f := newFixture(t)
 	var auditBuf bytes.Buffer
@@ -228,8 +252,10 @@ func TestResumeCallIsRefusedClearlyAndChangesNothing(t *testing.T) {
 		{"missing job", "t_missing", map[string]any{"step": "fix-1"}, http.StatusNotFound, "not found"},
 		{"unknown step", waiting.ID, map[string]any{"step": "fix-9"}, http.StatusBadRequest, `step "fix-9" is not in pipeline "default"`},
 		{"earlier step", waiting.ID, map[string]any{"step": "checkout"}, http.StatusBadRequest, `step "checkout" does not come after gate "queue"`},
-		{"step and end", waiting.ID, map[string]any{"step": "fix-1", "end": "done"}, http.StatusBadRequest, "give step or end, not both"},
-		{"neither", waiting.ID, map[string]any{"reason": "?"}, http.StatusBadRequest, "give step or end"},
+		{"step and end", waiting.ID, map[string]any{"step": "fix-1", "end": "done"}, http.StatusBadRequest, "give one of step, label or end"},
+		{"step and label", waiting.ID, map[string]any{"step": "fix-1", "label": "queue:failed"}, http.StatusBadRequest, "give one of step, label or end"},
+		{"a label the gate has no step for", waiting.ID, map[string]any{"label": "queue:conflict"}, http.StatusConflict, `gate "queue" has no resume_on for "queue:conflict"`},
+		{"neither", waiting.ID, map[string]any{"reason": "?"}, http.StatusBadRequest, "give one of step, label or end"},
 		{"unknown end", waiting.ID, map[string]any{"end": "merged"}, http.StatusBadRequest, `end must be "done" or "cancelled"`},
 		{"payload with end", waiting.ID, map[string]any{"end": "done", "payload": map[string]any{"a": 1}}, http.StatusBadRequest, "payload goes with step"},
 		{"payload too large", waiting.ID, map[string]any{"step": "fix-1", "payload": strings.Repeat("a", protocol.MaxControlFileBytes)}, http.StatusBadRequest, "payload is larger than"},
@@ -257,8 +283,8 @@ func TestResumeCallIsRefusedClearlyAndChangesNothing(t *testing.T) {
 			refused++
 		}
 	}
-	if refused != 9 {
-		t.Fatalf("refused audits = %d, want 9: %s", refused, auditBuf.String())
+	if refused != 11 {
+		t.Fatalf("refused audits = %d, want 11: %s", refused, auditBuf.String())
 	}
 }
 
