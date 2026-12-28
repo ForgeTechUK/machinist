@@ -4,6 +4,13 @@ import { formatDuration } from "./jobs.js";
 // A step keeps the end of its output, which is where a failure shows.
 export const outputLimit = 64 * 1024;
 
+// Tools colour and link their output for a terminal, some whatever they are told
+// (biome ci). escapes are those sequences: colours and cursor moves (CSI),
+// titles and links (OSC, whose text stays), and the two-character ones.
+// splitEscape is one that a chunk of output cuts off at its end.
+const escapes = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)|[ -/]*[0-Z\\^-~])/g;
+const splitEscape = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b\n]*\x1b?|[ -/]*)$/;
+
 // A step begins at step.started. Runs from before the steps runner marked
 // their stages with stage.started and "name=<name> kind=<kind>".
 function stepName(event) {
@@ -17,22 +24,26 @@ function stepName(event) {
 // While the run is going, the last step that started is the one running.
 export function steps(events = [], stages = [], runStatus = "") {
   const found = [];
-  const decoders = new Map();
+  const streams = new Map();
   let current = null;
   for (const event of events) {
     const name = stepName(event);
     if (name !== null) {
       current = { name, output: "", started_at: event.time };
       found.push(current);
-      decoders.clear();
+      streams.clear();
       continue;
     }
     if (!current || event.type !== "process.output" || event.encoding !== "base64") continue;
     try {
       const stream = event.stream || "stdout";
-      if (!decoders.has(stream)) decoders.set(stream, new TextDecoder());
+      if (!streams.has(stream)) streams.set(stream, { decoder: new TextDecoder(), held: "" });
+      const from = streams.get(stream);
       const bytes = Uint8Array.from(atob(event.data), char => char.charCodeAt(0));
-      current.output = (current.output + decoders.get(stream).decode(bytes, { stream: true })).slice(-outputLimit);
+      const text = from.held + from.decoder.decode(bytes, { stream: true });
+      from.held = splitEscape.exec(text)?.[0] || "";
+      const whole = text.slice(0, text.length - from.held.length);
+      current.output = (current.output + whole.replace(escapes, "")).slice(-outputLimit);
     } catch { /* One malformed chunk does not hide the rest. */ }
   }
   const going = runStatus === "running" || runStatus === "queued";

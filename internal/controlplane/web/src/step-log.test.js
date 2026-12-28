@@ -32,6 +32,21 @@ test("a step keeps the end of long output", () => {
   assert.ok(step.output.endsWith("the failure"));
 });
 
+test("terminal colours and links are left out of a step's output, and their text kept", () => {
+  const printed = "\x1b[0msrc/a.ts\x1b[0m:\x1b[1m\x1b[34m370\x1b[0m \x1b]8;;https://biomejs.dev/x\x1b\\useIndexOf\x1b]8;;\x1b\\ \x1b[30m\x1b[47m FIXABLE \x1b[0m\n\x1b]0;title\x07\x1b[2Kdone [0m array[1]\n";
+  const plain = "src/a.ts:370 useIndexOf  FIXABLE \ndone [0m array[1]\n";
+  assert.equal(steps([started("lint"), output(printed)], [], "running")[0].output, plain);
+  for (let at = 1; at < printed.length; at += 1) {
+    const events = [started("lint"), output(printed.slice(0, at)), output("", "stderr"), output(printed.slice(at))];
+    assert.equal(steps(events, [], "running")[0].output, plain, `split at ${at}`);
+  }
+});
+
+test("colours don't use up the output a step keeps", () => {
+  const [step] = steps([started("lint"), output("first\n" + "\x1b[0m".repeat(outputLimit) + "last\n")], [], "running");
+  assert.equal(step.output, "first\nlast\n");
+});
+
 test("a multibyte character split across chunks decodes whole", () => {
   const bytes = Buffer.from("é");
   const events = [started("plan"), { type: "process.output", encoding: "base64", data: bytes.subarray(0, 1).toString("base64") }, { type: "process.output", encoding: "base64", data: bytes.subarray(1).toString("base64") }];
