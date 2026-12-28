@@ -738,6 +738,11 @@ const (
 	lastLineShown = 300
 )
 
+// terminalEscapes are the sequences a tool colours or links its output with for
+// a terminal. The web UI leaves the same ones out of a step's output
+// (step-log.js).
+var terminalEscapes = regexp.MustCompile("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)|[ -/]*[0-Z\\\\^-~])")
+
 // lastLine keeps the end of what a step writes, so a failed step's error can
 // carry the last line it wrote.
 type lastLine struct {
@@ -755,12 +760,13 @@ func (l *lastLine) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// String is the last line that is not blank, or "" when there is none. A long
+// String is the last line that is not blank, without terminal escapes, or ""
+// when there is none. A long
 // line keeps its end, where a message usually says what went wrong.
 func (l *lastLine) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	text := strings.TrimRight(string(l.tail), " \t\r\n")
+	text := strings.TrimRight(terminalEscapes.ReplaceAllString(string(l.tail), ""), " \t\r\n")
 	if index := strings.LastIndexByte(text, '\n'); index >= 0 {
 		text = text[index+1:]
 	}
