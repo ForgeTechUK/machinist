@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/owainlewis/machinist/internal/protocol"
@@ -18,7 +19,7 @@ import (
 // on the tickets table.
 const poolOfTicket = `COALESCE((SELECT r.credit_pool FROM runs r WHERE r.ticket_id=tickets.id AND r.credit_parked<>0 ORDER BY r.seq DESC, r.id DESC LIMIT 1),'')`
 
-// recordCreditPark marks a run that ended at a credit gate, with the pool its
+// recordCreditPark marks a run that ended parked, with the credit pool its
 // failed step waits for, when the step named one.
 func recordCreditPark(ctx context.Context, tx querier, runID string, stages []protocol.StageResult) error {
 	pool := ""
@@ -39,7 +40,8 @@ func (s *Store) creditPool(ctx context.Context, ticketID string) (string, error)
 	return pool, err
 }
 
-// ResumeCreditGates resumes jobs parked for model credit whose credit is due
+// ResumeParked resumes jobs parked for tests that are due to look again, each
+// on its own time, and jobs parked for model credit whose credit is due
 // back by now, each from the step that ran out. Of the jobs waiting for one
 // credit pool, it resumes one and leaves the others parked until that job's
 // agent has started, or the job has stopped working without starting one. If
@@ -47,7 +49,7 @@ func (s *Store) creditPool(ctx context.Context, ticketID string) (string, error)
 // whose step named no pool resumes on its own time. A job whose credit is
 // still out when it resumes parks again with the harness's new reset time, so
 // an unknown reset is re-checked rather than waited on forever.
-func (s *Store) ResumeCreditGates(ctx context.Context, now time.Time) ([]Ticket, error) {
+func (s *Store) ResumeParked(ctx context.Context, now time.Time) ([]Ticket, error) {
 	if now.IsZero() {
 		now = s.now()
 	}
@@ -55,7 +57,7 @@ func (s *Store) ResumeCreditGates(ctx context.Context, now time.Time) ([]Ticket,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q().QueryContext(ctx, `SELECT id FROM tickets WHERE state=? AND gate_timeout_at IS NOT NULL AND gate_timeout_at<=? AND gate_step LIKE ? ORDER BY gate_timeout_at ASC, updated_at ASC, id ASC`, StateWaiting, stamp(now), CreditGatePrefix+"%")
+	rows, err := s.q().QueryContext(ctx, `SELECT id FROM tickets WHERE state=? AND gate_timeout_at IS NOT NULL AND gate_timeout_at<=? AND `+parkedGate+` ORDER BY gate_timeout_at ASC, updated_at ASC, id ASC`, StateWaiting, stamp(now))
 	if err != nil {
 		return nil, err
 	}
@@ -82,9 +84,13 @@ func (s *Store) ResumeCreditGates(ctx context.Context, now time.Time) ([]Ticket,
 		if ticket.State != StateWaiting || ticket.Gate == nil || ticket.Gate.TimeoutAt == nil || ticket.Gate.TimeoutAt.After(now) {
 			continue
 		}
-		step, credit := ticket.Gate.CreditStep()
-		if !credit {
+		step, parked := ticket.Gate.ParkedStep()
+		if !parked {
 			continue
+		}
+		why := "model credit is due back"
+		if strings.HasPrefix(ticket.Gate.Step, TestsGatePrefix) {
+			why = "looking at the tests again"
 		}
 		pool, err := s.creditPool(ctx, id)
 		if err != nil {
@@ -102,7 +108,7 @@ func (s *Store) ResumeCreditGates(ctx context.Context, now time.Time) ([]Ticket,
 				continue
 			}
 		}
-		updated, err := s.ApproveGate(ctx, id, "machinist", "model credit is due back", step)
+		updated, err := s.ApproveGate(ctx, id, "machinist", why, step)
 		if err != nil {
 			if lead {
 				if err := s.dropCreditLead(ctx, pool); err != nil {
@@ -152,7 +158,7 @@ func (s *Store) settleCreditLeads(ctx context.Context) (held, released map[strin
 		}
 		again := false
 		if err == nil && ticket.State == StateWaiting && ticket.Gate != nil && ticket.Gate.TimeoutAt != nil {
-			if _, credit := ticket.Gate.CreditStep(); credit {
+			if strings.HasPrefix(ticket.Gate.Step, CreditGatePrefix) {
 				pool, err := s.creditPool(ctx, l.ticket)
 				if err != nil {
 					return nil, nil, err

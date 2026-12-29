@@ -313,12 +313,12 @@ func (s *Server) noteJobs(jobs []tickets.Ticket, now time.Time) {
 }
 
 // reportJobState is the state of job an after_jobs report cares about,
-// with the gate a waiting job stops at; "" for a wait for model credit.
+// with the gate a waiting job stops at; "" for a wait for model credit or tests.
 func reportJobState(job tickets.Ticket) string {
 	if job.State != tickets.StateWaiting || job.Gate == nil {
 		return job.State
 	}
-	if _, credit := job.Gate.CreditStep(); credit {
+	if _, parked := job.Gate.ParkedStep(); parked {
 		return ""
 	}
 	return job.State + ":" + job.Gate.Step

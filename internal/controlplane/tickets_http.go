@@ -691,9 +691,9 @@ func (s *Server) approveGate(ctx context.Context, id, by, reason string) (ticket
 	if gateStep == "" {
 		return tickets.Ticket{}, fmt.Errorf("%w: ticket %q has no active gate step", errGateUnresumable, existing.ID)
 	}
-	// Approving a wait for model credit resumes the step that ran out now.
+	// Approving a wait for model credit or tests resumes the parked step now.
 	var nextStep string
-	if step, credit := existing.Gate.CreditStep(); credit {
+	if step, parked := existing.Gate.ParkedStep(); parked {
 		nextStep = step
 	} else if nextStep, err = s.nextAfterGate(existing, gateStep); err != nil {
 		return tickets.Ticket{}, err

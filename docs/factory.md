@@ -673,6 +673,12 @@ another gate), the others resume anyway. Only a step that parked through
 its own time. A run that ended at a credit gate counts as parked on the
 dashboard, not as failed, and stays out of the success and pass rates.
 
+A step may park the same way while tests it started elsewhere, such as in CI,
+still run: it fails with `machinist: waiting for tests until` an RFC 3339 time
+as its last line on stderr. The job waits as Waiting for tests, in Queued on
+the board, holds no runner, and resumes from that step at that time to look
+again.
+
 A runner can take less work while its paid harnesses are all out, so the
 free one isn't queued behind:
 

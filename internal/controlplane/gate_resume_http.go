@@ -128,8 +128,8 @@ func (s *Server) checkResumeCall(ctx context.Context, id string, call resumeCall
 		return ticket, "", fmt.Errorf("%w: job %s is %s", tickets.ErrNotWaiting, ticket.ID, ticket.State)
 	}
 	gateStep := ticket.Gate.Step
-	if _, credit := ticket.Gate.CreditStep(); credit {
-		return ticket, "", fmt.Errorf("%w: job %s waits for model credit, not at a gate", errGateUnresumable, ticket.ID)
+	if _, parked := ticket.Gate.ParkedStep(); parked {
+		return ticket, "", fmt.Errorf("%w: job %s waits for model credit or tests, not at a gate", errGateUnresumable, ticket.ID)
 	}
 	if call.End != "" {
 		return ticket, "", nil

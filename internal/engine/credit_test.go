@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestOutOfCreditParksTheJobAndResumesWhenCreditIsBack(t *testing.T) {
 	if parked.State != tickets.StateWaiting || parked.Gate == nil {
 		t.Fatalf("parked = %+v, want waiting at a gate", parked)
 	}
-	if step, ok := parked.Gate.CreditStep(); !ok || step != "implement" {
+	if step, ok := parked.Gate.ParkedStep(); !ok || step != "implement" {
 		t.Fatalf("gate step = %q, want a credit gate for implement", parked.Gate.Step)
 	}
 	if parked.Gate.TimeoutAt == nil || !parked.Gate.TimeoutAt.Equal(back) {
@@ -114,5 +115,53 @@ func TestOrdinaryStepFailureStillFails(t *testing.T) {
 	}
 	if got.State != tickets.StateFailed {
 		t.Fatalf("ticket = %+v, want failed", got)
+	}
+}
+
+// A step whose tests still run elsewhere parks the job the same way, and says
+// it waits for tests, never for credit.
+func TestAStepWaitingForTestsParksTheJobAndLooksAgain(t *testing.T) {
+	e := newEngine(t)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return now }
+	e.Store.SetClock(func() time.Time { return now })
+	ticket := newTicket(t, e, "api")
+	req := assignRun(t, e)
+	again := now.Add(20 * time.Minute)
+	said := "exit status 75: machinist: waiting for tests until " + again.Format(time.RFC3339)
+	if err := e.Complete(t.Context(), req.RunID, protocol.Completion{
+		State:      tickets.RunFailed,
+		Error:      "step implement: " + said,
+		Checkpoint: &protocol.Checkpoint{FailedStep: "implement", HeadSHA: "abc123", BaseRef: "origin/main"},
+		Stages:     []protocol.StageResult{{Name: "implement", Kind: "step", State: tickets.RunFailed, Error: said}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parked, err := e.Store.Ticket(t.Context(), ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parked.State != tickets.StateWaiting || parked.Gate == nil || parked.Gate.Step != "tests:implement" {
+		t.Fatalf("parked = %+v, want a wait for tests", parked)
+	}
+	if strings.Contains(parked.Gate.Message, "credit") || needsPerson(parked) {
+		t.Fatalf("gate = %+v, want no word of credit and nobody asked", parked.Gate)
+	}
+	now = again.Add(-time.Minute)
+	if err := e.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, e, ticket.ID); got != tickets.StateWaiting {
+		t.Fatalf("state before = %q, want waiting", got)
+	}
+	now = again.Add(time.Minute)
+	if err := e.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, e, ticket.ID); got != tickets.StateWorking {
+		t.Fatalf("state after = %q, want working", got)
+	}
+	if resumed := assignRun(t, e); resumed.ResumeFromStep != "implement" {
+		t.Fatalf("resumed = %+v, want a resume from implement", resumed)
 	}
 }
