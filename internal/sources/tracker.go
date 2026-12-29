@@ -75,6 +75,9 @@ type IssueState struct {
 	// Active is whether the issue is still in a started state, such as In
 	// Progress.
 	Active bool
+	// Completed is whether the issue was closed as completed: its work is
+	// done, not called off.
+	Completed bool
 }
 
 // Tracker is one place work comes from, such as Linear. Machinist, not the
@@ -813,7 +816,10 @@ func gateComment(ticketID, message, publicURL string) string {
 }
 
 // cancelMoved cancels each job whose issue was unassigned from Machinist or
-// moved out of In Progress.
+// moved out of In Progress. An issue closed as completed, often by the job's
+// own work, cancels only a job that waits at a gate with no pull request: a run
+// in progress ends in its own state, and SetPRState settles a job that waits on
+// its pull request.
 func (p *Poller) cancelMoved(ctx context.Context, watched map[string]tickets.TrackerJob) error {
 	if len(watched) == 0 {
 		return nil
@@ -834,6 +840,9 @@ func (p *Poller) cancelMoved(ctx context.Context, watched map[string]tickets.Tra
 			continue
 		}
 		job := watched[issue]
+		if found && state.Assigned && state.Completed && (job.State == tickets.StateWorking || job.PRNumber > 0) {
+			continue
+		}
 		if _, err := p.Store.Cancel(ctx, job.TicketID, name); err != nil && !errors.Is(err, tickets.ErrTicketEnded) {
 			return err
 		}

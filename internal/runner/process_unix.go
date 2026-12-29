@@ -132,33 +132,13 @@ func processDescendants(root int) ([]int, error) {
 }
 
 // A random per-execution marker is inherited by tools even after their parent
-// exits. Do not log ps output: it contains process environments. This is cleanup
-// ownership, not a sandbox; tools can deliberately remove inherited variables.
-func ownedProcesses(owner string) ([]int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	raw, err := exec.CommandContext(ctx, "ps", "axeww", "-o", "pid=,command=").Output()
-	if err != nil {
-		return nil, fmt.Errorf("enumerate owned command processes: %w", err)
-	}
-	marker := "MACHINIST_PROCESS_OWNER=" + owner
-	var result []int
-	for _, line := range strings.Split(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		for _, field := range fields[1:] {
-			if field == marker {
-				if pid, e := strconv.Atoi(fields[0]); e == nil {
-					result = append(result, pid)
-				}
-				break
-			}
-		}
-	}
-	return result, nil
-}
+// exits. ownedProcesses, one per system, lists the processes that carry it. Do
+// not log what it reads: it is process environments. This is cleanup ownership,
+// not a sandbox; tools can deliberately remove inherited variables.
+const processOwnerVariable = "MACHINIST_PROCESS_OWNER"
+
+// ownedScanTimeout bounds the listing, so an unhealthy host cannot hang it.
+const ownedScanTimeout = 2 * time.Second
 
 // signalProcessGroup sends sig to the command's process group, so a shell
 // step's children get it too.

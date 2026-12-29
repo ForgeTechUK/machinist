@@ -373,13 +373,14 @@ func toAPIModel(iss *fakeGHStoredIssue) githubIssue {
 		labels[i] = githubLabel{Name: l}
 	}
 	model := githubIssue{
-		Number:    iss.number,
-		State:     iss.state,
-		Title:     iss.title,
-		Body:      iss.body,
-		HTMLURL:   fmt.Sprintf("https://github.com/%s/issues/%d", iss.repo, iss.number),
-		Labels:    labels,
-		UpdatedAt: iss.updatedAt,
+		Number:      iss.number,
+		State:       iss.state,
+		StateReason: iss.stateReason,
+		Title:       iss.title,
+		Body:        iss.body,
+		HTMLURL:     fmt.Sprintf("https://github.com/%s/issues/%d", iss.repo, iss.number),
+		Labels:      labels,
+		UpdatedAt:   iss.updatedAt,
 	}
 	if iss.isPR {
 		model.PullRequest = json.RawMessage(`{"url":"https://api.github.com/repos/owner/repo/pulls/1"}`)
@@ -1279,5 +1280,93 @@ func TestGitHubIssuesRelabelSwitchesEndedJobPipeline(t *testing.T) {
 	p.poll(t)
 	if got := byTitle()["Docs ticket"].Agent; got != "docs" {
 		t.Fatalf("second poll: agent = %q", got)
+	}
+}
+
+// An issue closed as completed is usually closed by the job's own work, so it
+// cancels only a job that nothing else would end.
+func TestGitHubIssuesClosedIssueAndItsJob(t *testing.T) {
+	closeAs := func(reason string) func(*fakeGHStoredIssue) {
+		return func(iss *fakeGHStoredIssue) { iss.state, iss.stateReason = "closed", reason }
+	}
+	completed := closeAs("completed")
+	for _, test := range []struct {
+		name   string
+		gated  bool
+		pr     int
+		change func(*fakeGHStoredIssue)
+		want   string
+		// prState, when set, is what GitHub then says about the pull request,
+		// and after is the state the job ends in.
+		prState string
+		after   string
+	}{
+		{name: "running, completed", change: completed, want: tickets.StateWorking},
+		{name: "running, not planned", change: closeAs("not_planned"), want: tickets.StateCancelled},
+		{name: "running, no reason", change: closeAs(""), want: tickets.StateCancelled},
+		{name: "running, completed and unlabelled", change: func(iss *fakeGHStoredIssue) {
+			completed(iss)
+			iss.labels = nil
+		}, want: tickets.StateCancelled},
+		{name: "waiting without a pull request, completed", gated: true, change: completed, want: tickets.StateCancelled},
+		{name: "waiting, completed, then merged", gated: true, pr: 9, change: completed, want: tickets.StateWaiting, prState: tickets.PRMerged, after: tickets.StateDone},
+		{name: "waiting, completed, then closed", gated: true, pr: 9, change: completed, want: tickets.StateWaiting, prState: tickets.PRClosed, after: tickets.StateCancelled},
+		{name: "waiting with a pull request, not planned", gated: true, pr: 9, change: closeAs("not_planned"), want: tickets.StateCancelled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := newGHPolling(t, "owner/repo")
+			p.poll(t)
+			p.now = p.now.Add(time.Minute)
+			iss := p.fake.addIssue("owner/repo", 60, "Task", "Body", "machinist", "alice", p.now)
+			p.poll(t)
+			job := p.tickets(t)[0]
+			if test.gated {
+				transition := tickets.Transition{State: tickets.StateWaiting, PRNumber: test.pr, Gate: &tickets.Gate{Step: "merge", Message: "Merge?"}}
+				if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, transition); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			test.change(iss)
+			p.poll(t)
+			p.poll(t)
+			if got := p.state(t, job.ID); got != test.want {
+				t.Fatalf("job state = %q, want %q\nlog:\n%s", got, test.want, p.log.String())
+			}
+			if test.prState == "" {
+				return
+			}
+			listed, err := p.store.Ticket(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := p.store.SetPRState(t.Context(), listed, tickets.PRUpdate{Number: test.pr, State: test.prState, At: p.now}); err != nil {
+				t.Fatal(err)
+			}
+			p.poll(t)
+			if got := p.state(t, job.ID); got != test.after {
+				t.Fatalf("job state after the pull request %s = %q, want %q", test.prState, got, test.after)
+			}
+		})
+	}
+}
+
+// A person's Cancel ends the job however its issue was closed.
+func TestGitHubIssuesPersonCancelsAJobWhoseIssueIsCompleted(t *testing.T) {
+	p := newGHPolling(t, "owner/repo")
+	p.poll(t)
+	p.now = p.now.Add(time.Minute)
+	iss := p.fake.addIssue("owner/repo", 61, "Task", "Body", "machinist", "alice", p.now)
+	p.poll(t)
+	job := p.tickets(t)[0]
+	iss.state, iss.stateReason = "closed", "completed"
+	p.poll(t)
+
+	if _, err := p.store.Cancel(t.Context(), job.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	p.poll(t)
+	if got := p.state(t, job.ID); got != tickets.StateCancelled {
+		t.Fatalf("job state = %q, want cancelled", got)
 	}
 }
