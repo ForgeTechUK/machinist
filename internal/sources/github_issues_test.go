@@ -1307,7 +1307,8 @@ func TestGitHubIssuesClosedIssueAndItsJob(t *testing.T) {
 		{name: "running, completed and unlabelled", change: func(iss *fakeGHStoredIssue) {
 			completed(iss)
 			iss.labels = nil
-		}, want: tickets.StateCancelled},
+		}, want: tickets.StateWorking},
+		{name: "running, unlabelled", change: func(iss *fakeGHStoredIssue) { iss.labels = nil }, want: tickets.StateCancelled},
 		{name: "waiting without a pull request, completed", gated: true, change: completed, want: tickets.StateCancelled},
 		{name: "waiting, completed, then merged", gated: true, pr: 9, change: completed, want: tickets.StateWaiting, prState: tickets.PRMerged, after: tickets.StateDone},
 		{name: "waiting, completed, then closed", gated: true, pr: 9, change: completed, want: tickets.StateWaiting, prState: tickets.PRClosed, after: tickets.StateCancelled},

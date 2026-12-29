@@ -819,7 +819,8 @@ func gateComment(ticketID, message, publicURL string) string {
 // moved out of In Progress. An issue closed as completed, often by the job's
 // own work, cancels only a job that waits at a gate with no pull request: a run
 // in progress ends in its own state, and SetPRState settles a job that waits on
-// its pull request.
+// its pull request. That holds whether or not the issue is still Machinist's: a
+// job that closes its own issue may take the label off with it.
 func (p *Poller) cancelMoved(ctx context.Context, watched map[string]tickets.TrackerJob) error {
 	if len(watched) == 0 {
 		return nil
@@ -840,7 +841,7 @@ func (p *Poller) cancelMoved(ctx context.Context, watched map[string]tickets.Tra
 			continue
 		}
 		job := watched[issue]
-		if found && state.Assigned && state.Completed && (job.State == tickets.StateWorking || job.PRNumber > 0) {
+		if found && state.Completed && (job.State == tickets.StateWorking || job.PRNumber > 0) {
 			continue
 		}
 		if _, err := p.Store.Cancel(ctx, job.TicketID, name); err != nil && !errors.Is(err, tickets.ErrTicketEnded) {
