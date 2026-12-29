@@ -344,10 +344,22 @@ type Gate struct {
 // rather than timing out.
 const CreditGatePrefix = "credit:"
 
-// CreditStep reports whether the gate is a model-credit wait, and the step
-// the job resumes from when credit is back.
-func (g Gate) CreditStep() (string, bool) {
+// TestsGatePrefix starts the step of a gate a job parks at while tests its
+// step started elsewhere, such as in CI, still run. The rest is the step to
+// resume from, and the gate's TimeoutAt is when the step looks again.
+const TestsGatePrefix = "tests:"
+
+// parkedGate matches the gates a job resumes from by itself, as SQL on the
+// tickets table.
+const parkedGate = `(gate_step LIKE '` + CreditGatePrefix + `%' OR gate_step LIKE '` + TestsGatePrefix + `%')`
+
+// ParkedStep reports whether the job resumes from the gate by itself, as it
+// does from a wait for model credit or for tests, and the step it resumes from.
+func (g Gate) ParkedStep() (string, bool) {
 	step, ok := strings.CutPrefix(g.Step, CreditGatePrefix)
+	if !ok {
+		step, ok = strings.CutPrefix(g.Step, TestsGatePrefix)
+	}
 	return step, ok && step != ""
 }
 
@@ -1723,7 +1735,7 @@ func (s *Store) resumeGate(ctx context.Context, r GateResume, describe func(gate
 		payload := any(r.Payload)
 		if ticket.Gate != nil {
 			gateStep = ticket.Gate.Step
-			if _, credit := ticket.Gate.CreditStep(); credit {
+			if _, parked := ticket.Gate.ParkedStep(); parked {
 				payload = nil
 			}
 		}
@@ -1869,7 +1881,7 @@ func (s *Store) ExpireGates(ctx context.Context, now time.Time) ([]Ticket, error
 	if now.IsZero() {
 		now = s.now()
 	}
-	rows, err := s.q().QueryContext(ctx, `SELECT id FROM tickets WHERE state=? AND gate_timeout_at IS NOT NULL AND gate_timeout_at<=? AND gate_step NOT LIKE ? ORDER BY gate_timeout_at ASC, id ASC`, StateWaiting, stamp(now), CreditGatePrefix+"%")
+	rows, err := s.q().QueryContext(ctx, `SELECT id FROM tickets WHERE state=? AND gate_timeout_at IS NOT NULL AND gate_timeout_at<=? AND NOT `+parkedGate+` ORDER BY gate_timeout_at ASC, id ASC`, StateWaiting, stamp(now))
 	if err != nil {
 		return nil, err
 	}
@@ -1903,7 +1915,7 @@ func (s *Store) ExpireGates(ctx context.Context, now time.Time) ([]Ticket, error
 			if ticket.State != StateWaiting || ticket.Gate == nil || ticket.Gate.TimeoutAt == nil || ticket.Gate.TimeoutAt.After(now) {
 				return nil
 			}
-			if _, credit := ticket.Gate.CreditStep(); credit {
+			if _, parked := ticket.Gate.ParkedStep(); parked {
 				return nil
 			}
 			message := "Gate timed out."
@@ -3027,7 +3039,10 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 		if err = applyTransition(ctx, tx, ticket, transition, now, terminalRunStatus(status)); err != nil {
 			return err
 		}
-		parked := status == RunFailed && transition.State == StateWaiting && transition.Gate != nil && strings.HasPrefix(transition.Gate.Step, CreditGatePrefix)
+		parked := false
+		if status == RunFailed && transition.State == StateWaiting && transition.Gate != nil {
+			_, parked = transition.Gate.ParkedStep()
+		}
 		if parked {
 			if err = recordCreditPark(ctx, tx, run.ID, completion.Stages); err != nil {
 				return err
@@ -3041,8 +3056,8 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 		if transition.State != StateDone && transition.State != StateCancelled {
 			if (status == RunWaiting && transition.State == StateWaiting) ||
 				((status == RunFailed || status == RunTimedOut) && transition.State == StateFailed) ||
-				// A run that failed for want of model credit parks at a credit
-				// gate and resumes from its checkpoint.
+				// A run that failed for want of model credit, or to wait for
+				// tests, parks at a gate and resumes from its checkpoint.
 				parked {
 				if err = deleteTicketCheckpoints(ctx, tx, ticket.ID, run.ID); err != nil {
 					return err

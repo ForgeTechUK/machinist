@@ -58,7 +58,7 @@ func (f *creditFixture) parked(pool string, n int, until time.Time) []Ticket {
 
 func (f *creditFixture) resume() []string {
 	f.t.Helper()
-	resumed, err := f.store.ResumeCreditGates(f.t.Context(), f.now)
+	resumed, err := f.store.ResumeParked(f.t.Context(), f.now)
 	if err != nil {
 		f.t.Fatal(err)
 	}

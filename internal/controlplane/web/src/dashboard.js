@@ -208,7 +208,7 @@ export function niceMax(value) {
 export const outcomes = [
   ["succeeded", "Succeeded"],
   ["failed", "Failed"],
-  ["parked", "Parked for credit"],
+  ["parked", "Parked"],
   ["cancelled", "Cancelled"],
 ];
 

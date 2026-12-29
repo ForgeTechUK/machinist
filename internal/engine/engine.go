@@ -398,13 +398,13 @@ func (e *Engine) Tick(ctx context.Context) error {
 		e.UnpinThrough(ticket.ID, ticket.UpdatedAt)
 	}
 	var failures []error
-	resumed, err := e.Store.ResumeCreditGates(ctx, e.now())
+	resumed, err := e.Store.ResumeParked(ctx, e.now())
 	if err != nil {
 		failures = append(failures, err)
 	}
 	for _, ticket := range resumed {
 		e.UnpinBefore(ticket.ID, ticket.UpdatedAt)
-		fmt.Fprintf(e.Log, "machinist: job %s: model credit is due back; resuming\n", ticket.ID)
+		fmt.Fprintf(e.Log, "machinist: job %s: parked step due; resuming\n", ticket.ID)
 	}
 	if err := e.DeliverTriggers(ctx); err != nil {
 		failures = append(failures, err)
@@ -754,18 +754,20 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 			}
 		}
 	}
-	// A step that ran out of model credit parks the job at a credit gate,
-	// with its run budget paused, and the engine resumes it from that step
-	// when credit is due back. It needs a checkpoint to resume from.
-	var creditUntil time.Time
+	// A step that ran out of model credit, or waits for tests that run
+	// elsewhere, parks the job at a gate with its run budget paused, and the
+	// engine resumes it from that step at the time it named. It needs a
+	// checkpoint to resume from.
+	var parkedUntil time.Time
+	var forTests bool
 	if runStatus == tickets.RunFailed && failedStep != "" && checkpoint != nil {
-		if until, ok := creditWait(completion); ok {
+		if until, tests, ok := parkedWait(completion); ok {
 			if err := loadRunAndTicket(); err != nil {
 				return err
 			}
-			creditUntil = until
-			if soonest := e.now().Add(time.Minute); creditUntil.Before(soonest) {
-				creditUntil = soonest
+			parkedUntil, forTests = until, tests
+			if soonest := e.now().Add(time.Minute); parkedUntil.Before(soonest) {
+				parkedUntil = soonest
 			}
 			remainingTimeoutMillis = e.remainingBudgetMillisFor(loadedRun, loadedTicket)
 		}
@@ -796,8 +798,8 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 				Message: fmt.Sprintf("Gate %q has no timeout and cannot pause an automated job.", gateStepName),
 			}
 		}
-		if !creditUntil.IsZero() {
-			return e.creditGate(ticket, failedStep, creditUntil, reason, remainingTimeoutMillis, pr)
+		if !parkedUntil.IsZero() {
+			return e.parkedGate(ticket, failedStep, parkedUntil, forTests, reason, remainingTimeoutMillis, pr)
 		}
 		transition := decide(status, report, reason, pr)
 		if transition.State == tickets.StateWaiting {
@@ -1145,33 +1147,47 @@ func (e *Engine) remainingBudgetMillisFor(run tickets.Run, ticket tickets.Ticket
 	return &remaining
 }
 
-// creditWait reads when a run that failed for want of model credit may
-// resume: the agent's parked step says so in its error.
-func creditWait(completion protocol.Completion) (time.Time, bool) {
-	if until, ok := harness.CreditWaitUntil(completion.Error); ok {
-		return until, true
-	}
+// parkedWait reads when a run whose step parked may resume, and whether it
+// waits for tests rather than for model credit: the step's error says so.
+func parkedWait(completion protocol.Completion) (until time.Time, tests, ok bool) {
+	said := []string{completion.Error}
 	for _, stage := range completion.Stages {
 		if stage.State == tickets.RunFailed {
-			if until, ok := harness.CreditWaitUntil(stage.Error); ok {
-				return until, true
-			}
+			said = append(said, stage.Error)
 		}
 	}
-	return time.Time{}, false
+	for _, line := range said {
+		if until, ok := harness.TestsWaitUntil(line); ok {
+			return until, true, true
+		}
+		if until, ok := harness.CreditWaitUntil(line); ok {
+			return until, false, true
+		}
+	}
+	return time.Time{}, false, false
 }
 
-// creditGate parks a job at a credit gate until credit is due back. The gate
-// does not time out: the engine resumes the job from failedStep at until.
-func (e *Engine) creditGate(ticket tickets.Ticket, failedStep string, until time.Time, reason string, remaining *int64, pr *PR) tickets.Transition {
+// parkedGate parks a job until credit is due back or its step looks at its
+// tests again. The gate does not time out: the engine resumes the job from
+// failedStep at until.
+func (e *Engine) parkedGate(ticket tickets.Ticket, failedStep string, until time.Time, forTests bool, reason string, remaining *int64, pr *PR) tickets.Transition {
 	now := e.now()
+	at := until.UTC().Format("Mon 2 Jan 15:04 MST")
+	step := tickets.CreditGatePrefix + failedStep
+	entry := fmt.Sprintf("Out of model credit; resuming step %s at %s.", failedStep, at)
+	message := fmt.Sprintf("Every model step %s may use is out of credit. The job resumes from that step when credit is due back, or now if you resume it.", failedStep)
+	if forTests {
+		step = tickets.TestsGatePrefix + failedStep
+		entry = fmt.Sprintf("Waiting for tests; step %s looks again at %s.", failedStep, at)
+		message = fmt.Sprintf("Step %s waits for tests that are still running elsewhere, and holds no runner. The job resumes from that step to look again, or now if you resume it.", failedStep)
+	}
 	transition := tickets.Transition{
 		State:                  tickets.StateWaiting,
-		Message:                fmt.Sprintf("Out of model credit; resuming step %s at %s.", failedStep, until.UTC().Format("Mon 2 Jan 15:04 MST")),
+		Message:                entry,
 		RemainingTimeoutMillis: remaining,
 		Gate: &tickets.Gate{
-			Step:         tickets.CreditGatePrefix + failedStep,
-			Message:      fmt.Sprintf("Every model step %s may use is out of credit. The job resumes from that step when credit is due back, or now if you resume it.", failedStep),
+			Step:         step,
+			Message:      message,
 			Details:      reason,
 			WaitingSince: &now,
 			TimeoutAt:    &until,

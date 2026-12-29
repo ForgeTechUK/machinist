@@ -266,7 +266,21 @@ func CreditWaitError(agent string, until time.Time, out map[string]time.Time) st
 
 // CreditWaitUntil reads a parked step's error: when it may resume.
 func CreditWaitUntil(stepError string) (time.Time, bool) {
-	m := creditWaitLine.FindStringSubmatch(stepError)
+	return waitUntil(creditWaitLine, stepError)
+}
+
+// testsWaitLine is what a step prints to park its job while tests it started
+// elsewhere, such as in CI, still run, with the time it looks again.
+var testsWaitLine = regexp.MustCompile(`machinist: waiting for tests until (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)`)
+
+// TestsWaitUntil reads the error of a step that parked for tests: when it
+// looks again.
+func TestsWaitUntil(stepError string) (time.Time, bool) {
+	return waitUntil(testsWaitLine, stepError)
+}
+
+func waitUntil(line *regexp.Regexp, stepError string) (time.Time, bool) {
+	m := line.FindStringSubmatch(stepError)
 	if m == nil {
 		return time.Time{}, false
 	}
