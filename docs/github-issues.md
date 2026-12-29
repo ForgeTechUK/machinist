@@ -147,7 +147,8 @@ comments for human follow-up replies — even when `GH_TOKEN` belongs to an allo
   anything but completed), or deletes it, Machinist cancels the active job (whether running or
   waiting at a gate) on the next poll. Cancelling the job in Machinist works as always.
 - **Closed as completed.** An issue closed as completed, often by the job's own merged pull
-  request, does not cancel work that has its own way to end. A running job finishes and ends in
+  request, does not cancel work that has its own way to end, even if the trigger label comes off
+  too. A running job finishes and ends in
   its own state. A job waiting at a gate with a pull request ends when that does: done if it
   merges, cancelled if it closes without merging. A job waiting at a gate with no pull request
   is cancelled.
