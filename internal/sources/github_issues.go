@@ -101,6 +101,7 @@ type githubLabel struct {
 type githubIssue struct {
 	Number      int             `json:"number"`
 	State       string          `json:"state"`
+	StateReason string          `json:"state_reason"`
 	Title       string          `json:"title"`
 	Body        string          `json:"body"`
 	HTMLURL     string          `json:"html_url"`
@@ -462,8 +463,8 @@ func (g *GitHubIssues) Finish(ctx context.Context, issue string) error {
 	return g.Comment(ctx, issue, githubFinishComment)
 }
 
-// States checks whether each issue is still open (Active) and still carries
-// the trigger label (Assigned). Deleted or missing issues (404) are omitted.
+// States checks whether each issue is still open (Active), still carries the
+// trigger label (Assigned) and was closed as completed (Completed). Deleted or missing issues (404) are omitted.
 func (g *GitHubIssues) States(ctx context.Context, issues []string) (map[string]IssueState, error) {
 	label := g.label()
 	states := make(map[string]IssueState, len(issues))
@@ -484,6 +485,8 @@ func (g *GitHubIssues) States(ctx context.Context, issues []string) (map[string]
 		states[issue] = IssueState{
 			Assigned: hasGitHubLabel(got.Labels, label),
 			Active:   strings.EqualFold(got.State, "open"),
+			Completed: strings.EqualFold(got.State, "closed") &&
+				strings.EqualFold(got.StateReason, "completed"),
 		}
 	}
 	return states, nil

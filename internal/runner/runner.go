@@ -170,7 +170,7 @@ func Execute(ctx context.Context, options Options) (result Result, returnErr err
 	if err != nil {
 		return completeFailure(&result, log, runDirectory, err)
 	}
-	command.Env = append(command.Env, "MACHINIST_PROCESS_OWNER="+processOwner)
+	command.Env = append(command.Env, processOwnerVariable+"="+processOwner)
 	configureProcess(command)
 
 	stdinReader, stdinWriter, err := os.Pipe()
