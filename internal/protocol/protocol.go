@@ -53,6 +53,9 @@ type HeartbeatResponse struct {
 	// Turbo says turbo mode is on: steps that start from now run on Sonnet
 	// where they would have run on pi.
 	Turbo bool `json:"turbo,omitempty"`
+	// SkipAgy says a person switched Antigravity off: agents that start from
+	// now run on their next choice, as when it is out of credit.
+	SkipAgy bool `json:"skip_agy,omitempty"`
 }
 
 // Completion ends a run. Error says why a run has no report. Patch is the

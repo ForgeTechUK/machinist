@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1298,4 +1299,37 @@ func TestEndedByStop(t *testing.T) {
 			t.Errorf("endedByStop(%+v) = %v", tc.result, got)
 		}
 	}
+}
+
+// A person switches Antigravity off for the whole fleet: a run that is given
+// out says so, and a heartbeat changes it while the run's step goes on.
+func TestDaemonKeepsWhetherAntigravityIsSwitchedOff(t *testing.T) {
+	seatDir := t.TempDir()
+	t.Setenv(harness.SeatDirEnv, seatDir)
+	plane := newFakeControlPlane(fixtureRun)
+	off := atomic.Bool{}
+	plane.heartbeat = func() (int, protocol.HeartbeatResponse) {
+		return http.StatusOK, protocol.HeartbeatResponse{SkipAgy: off.Load()}
+	}
+	isOff := func(want bool) bool {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if slices.Contains(harness.Off(seatDir), "agy") == want {
+				return true
+			}
+		}
+		return false
+	}
+	_, stop := startDaemonWith(t, plane, config.Runner{Slots: 1}, executorFunc(func(context.Context, runner.RunRequest) runner.RunResult {
+		off.Store(true)
+		if !isOff(true) {
+			t.Error("a heartbeat said Antigravity is off; the running step's next agent would still use it")
+		}
+		off.Store(false)
+		if !isOff(false) {
+			t.Error("Antigravity stayed off")
+		}
+		return runner.RunResult{State: runner.StateSucceeded}
+	}))
+	waitDone(t, plane)
+	stop()
 }

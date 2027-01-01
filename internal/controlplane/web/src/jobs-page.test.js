@@ -664,10 +664,11 @@ test("a proposal is approved or rejected, and a question answered, from its card
   assert.deepEqual(posts.pop(), [`/api/v1/tickets/${question.id}/decision`, { ask: "q1", decision: "answer", reason: "Remove it" }]);
 });
 
-for (const { name, component, path, what } of [
+for (const { name, component, path, what, turnsOff = false } of [
   { name: "Turbo mode", component: "Turbo", path: "/api/v1/fleet/turbo", what: /Sonnet instead of pi.*by martyn/ },
-  { name: "Drain PR queue mode", component: "DrainQueue", path: "/api/v1/fleet/drain", what: /starts no new work.*by martyn/ },
-]) test(`the board switches ${name} on and off, and a viewer only sees it while it is on`, { timeout: 30000 }, async context => {
+  { name: "Drain PR queue mode", component: "DrainQueue", path: "/api/v1/fleet/drain", what: /starts no new work.*On since .*by martyn/ },
+  { name: "Antigravity", component: "Antigravity", path: "/api/v1/fleet/skip-agy", what: /next choice.*Off since .*by martyn/, turnsOff: true },
+]) test(`the board switches ${name} on and off, and a viewer only sees it once it is switched`, { timeout: 30000 }, async context => {
   const { dom, cleanup } = setupDOM("board");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   const { createRoot } = await import("react-dom/client");
@@ -693,19 +694,22 @@ for (const { name, component, path, what } of [
 
   await act(async () => root.render(React.createElement(Switch, { key: "viewer", canRun: false })));
   await act(() => new Promise(resolve => setTimeout(resolve, 40)));
-  assert.equal(toggle(), null, "a viewer sees no switch while it is off");
+  assert.equal(toggle(), null, "a viewer sees no switch nobody has touched");
 
   await act(async () => root.render(React.createElement(Switch, { key: "admin", canRun: true })));
-  await eventually(() => assert.equal(toggle()?.getAttribute("aria-checked"), "false"));
+  await eventually(() => assert.equal(toggle()?.getAttribute("aria-checked"), String(turnsOff)));
   assert.equal(toggle().getAttribute("aria-label"), name);
+  assert.equal(toggle().dataset.switched, undefined);
   await click();
-  await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), "true"));
+  await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), String(!turnsOff)));
+  assert.equal(toggle().dataset.switched, "true", "a switched one stands out");
+  assert.match(toggle().textContent, turnsOff ? /Off$/ : /On$/);
   assert.match(toggle().title, what);
   await click();
-  await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), "false"));
+  await eventually(() => assert.equal(toggle().getAttribute("aria-checked"), String(turnsOff)));
   assert.deepEqual(switched, ["PUT", "DELETE"]);
 
   on = true;
   await act(async () => root.render(React.createElement(Switch, { key: "viewer again", canRun: false })));
-  await eventually(() => assert.equal(toggle()?.disabled, true, "a viewer sees it is on, and can't switch it"));
+  await eventually(() => assert.equal(toggle()?.disabled, true, "a viewer sees it is switched, and can't switch it"));
 });

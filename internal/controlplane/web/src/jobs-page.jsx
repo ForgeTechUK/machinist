@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
 import { AgentBadges } from "./agent-badge.jsx";
-import { DrainQueue, Turbo } from "./fleet-switch.jsx";
+import { Antigravity, DrainQueue, Turbo } from "./fleet-switch.jsx";
 import { HarnessMark } from "./harness-mark.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
@@ -602,6 +602,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
         {!controlled && <>
           <DrainQueue canRun={canRun} onSwitched={setDraining} onSignedOut={onSignedOut} />
           <Turbo canRun={canRun} onSignedOut={onSignedOut} />
+          <Antigravity canRun={canRun} onSignedOut={onSignedOut} />
         </>}
         <div className="range" role="group" aria-label="Show jobs as">
           <button type="button" aria-pressed={view === "board"} onClick={() => choose("board")}><Columns3 className="size-3.5" aria-hidden="true" />Board</button>

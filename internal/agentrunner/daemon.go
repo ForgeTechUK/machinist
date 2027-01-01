@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -289,15 +290,17 @@ func (d *Daemon) claimSlot(limit int) bool {
 func (d *Daemon) reducedSlots(out map[string]time.Time) int {
 	reduce := d.config.Reduce
 	allOut := reduce.Slots > 0 && len(reduce.WhenOut) > 0
+	dir := os.Getenv(harness.SeatDirEnv)
+	off := harness.Off(dir)
 	for _, name := range reduce.WhenOut {
-		if _, ok := out[name]; !ok {
+		if _, ok := out[name]; !ok && !slices.Contains(off, name) {
 			allOut = false
 		}
 	}
 	if allOut != d.reduced.Swap(allOut) {
 		if allOut {
 			fmt.Fprintf(d.log, "machinist: %s out of credit (%s); taking work for %d of %d slots until one comes back\n",
-				strings.Join(reduce.WhenOut, " and "), harness.OutLine(out), reduce.Slots, d.config.Slots)
+				strings.Join(reduce.WhenOut, " and "), harness.OutWhy(dir), reduce.Slots, d.config.Slots)
 		} else {
 			fmt.Fprintf(d.log, "machinist: credit is back; taking work for all %d slots\n", d.config.Slots)
 		}
@@ -327,6 +330,7 @@ func (d *Daemon) handle(ctx context.Context, request runner.RunRequest) {
 	d.running.Store(request.RunID, nil)
 	defer d.running.Delete(request.RunID)
 	d.setTurbo(request.Turbo)
+	d.skipAgy(request.SkipAgy)
 	request.TurboNow = d.turbo.Load
 	runContext, stopRun := context.WithCancel(ctx)
 	defer stopRun()
@@ -419,6 +423,7 @@ func (d *Daemon) keepLease(ctx context.Context, runID string, stopRun context.Ca
 			} else if err == nil {
 				d.setPark(runID, beat.Park || d.stopping())
 				d.setTurbo(beat.Turbo)
+				d.skipAgy(beat.SkipAgy)
 			}
 		}
 	}
@@ -571,6 +576,24 @@ func (d *Daemon) setTurbo(on bool) {
 		fmt.Fprintln(d.log, "machinist: turbo mode is on; steps that start now run on Sonnet in the place of pi")
 	} else {
 		fmt.Fprintln(d.log, "machinist: turbo mode is off")
+	}
+}
+
+// skipAgy keeps whether a person switched Antigravity off, for every agent that
+// starts on the machine from now, in the steps already running too.
+func (d *Daemon) skipAgy(off bool) {
+	dir := os.Getenv(harness.SeatDirEnv)
+	if off == slices.Contains(harness.Off(dir), harness.Antigravity) {
+		return
+	}
+	if err := harness.SetOff(dir, harness.Antigravity, off); err != nil {
+		fmt.Fprintf(d.log, "machinist: switch Antigravity (agy): %v\n", err)
+		return
+	}
+	if off {
+		fmt.Fprintln(d.log, "machinist: Antigravity (agy) is switched off; agents that start now run on their next choice")
+	} else {
+		fmt.Fprintln(d.log, "machinist: Antigravity (agy) is switched on again")
 	}
 }
 

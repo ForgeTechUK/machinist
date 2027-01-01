@@ -550,37 +550,56 @@ func TestDrainPRQueueModeReachesTheNextRun(t *testing.T) {
 	}
 }
 
-func TestTurboModeReachesARunnersNextStep(t *testing.T) {
+func TestAFleetSwitchReachesARunnersRunAndItsHeartbeats(t *testing.T) {
+	for path, says := range map[string]struct {
+		run  func(runner.RunRequest) bool
+		beat func(protocol.HeartbeatResponse) bool
+	}{
+		"/api/v1/fleet/turbo": {
+			func(run runner.RunRequest) bool { return run.Turbo && !run.SkipAgy },
+			func(beat protocol.HeartbeatResponse) bool { return beat.Turbo && !beat.SkipAgy },
+		},
+		"/api/v1/fleet/skip-agy": {
+			func(run runner.RunRequest) bool { return run.SkipAgy && !run.Turbo },
+			func(beat protocol.HeartbeatResponse) bool { return beat.SkipAgy && !beat.Turbo },
+		},
+	} {
+		t.Run(path, func(t *testing.T) { fleetSwitchReachesRunner(t, path, says.run, says.beat) })
+	}
+}
+
+func fleetSwitchReachesRunner(t *testing.T, path string, inRun func(runner.RunRequest) bool, inBeat func(protocol.HeartbeatResponse) bool) {
+	t.Helper()
 	f := newFixture(t)
-	turbo := func() (got tickets.Switch) {
+	state := func() (got tickets.Switch) {
 		t.Helper()
-		response, body := f.call(t, http.MethodGet, "/api/v1/fleet/turbo", f.token, nil)
+		response, body := f.call(t, http.MethodGet, path, f.token, nil)
 		if response.StatusCode != http.StatusOK {
-			t.Fatalf("get turbo = %d: %s", response.StatusCode, body)
+			t.Fatalf("get the switch = %d: %s", response.StatusCode, body)
 		}
 		if err := json.Unmarshal(body, &got); err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	if turbo().On {
-		t.Fatal("turbo mode starts on")
+	if state().On {
+		t.Fatal("the switch starts on")
 	}
-	if response, body := f.call(t, http.MethodPut, "/api/v1/fleet/turbo", f.token, nil); response.StatusCode != http.StatusOK {
+	if response, body := f.call(t, http.MethodPut, path, f.token, nil); response.StatusCode != http.StatusOK {
 		t.Fatalf("turn on = %d: %s", response.StatusCode, body)
 	}
-	if got := turbo(); !got.On || got.By == "" || got.At == nil {
-		t.Fatalf("turbo = %+v, want it on, with who and when", got)
+	if got := state(); !got.On || got.By == "" || got.At == nil {
+		t.Fatalf("the switch = %+v, want it on, with who and when", got)
 	}
 	// A run given out says so, and so does each heartbeat.
-	f.assign(t, "turbo")
+	f.assign(t, "switched")
 	if err := f.server.engine.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	response, body := f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, protocol.PollRequest{Harnesses: []string{protocol.StepsHarness}, Slots: 1})
 	var run runner.RunRequest
-	if err := json.Unmarshal(body, &run); response.StatusCode != http.StatusOK || err != nil || !run.Turbo {
-		t.Fatalf("poll = %d %s, err = %v; want a run with turbo mode on", response.StatusCode, body, err)
+	if err := json.Unmarshal(body, &run); response.StatusCode != http.StatusOK || err != nil || !inRun(run) {
+		t.Fatalf("poll = %d %s, err = %v; want a run that says the switch is on", response.StatusCode, body, err)
 	}
 	beat := func() bool {
 		t.Helper()
@@ -589,15 +608,15 @@ func TestTurboModeReachesARunnersNextStep(t *testing.T) {
 		if err := json.Unmarshal(body, &reply); response.StatusCode != http.StatusOK || err != nil {
 			t.Fatalf("heartbeat = %d: %s", response.StatusCode, body)
 		}
-		return reply.Turbo
+		return inBeat(reply)
 	}
 	if !beat() {
-		t.Fatal("the heartbeat does not say turbo mode is on")
+		t.Fatal("the heartbeat does not say the switch is on")
 	}
-	if response, body := f.call(t, http.MethodDelete, "/api/v1/fleet/turbo", f.token, nil); response.StatusCode != http.StatusOK {
+	if response, body := f.call(t, http.MethodDelete, path, f.token, nil); response.StatusCode != http.StatusOK {
 		t.Fatalf("turn off = %d: %s", response.StatusCode, body)
 	}
-	if turbo().On || beat() {
-		t.Fatal("turbo mode stayed on")
+	if state().On || beat() {
+		t.Fatal("the switch stayed on")
 	}
 }
