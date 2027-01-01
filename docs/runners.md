@@ -306,6 +306,26 @@ Both need `run` scope, and `GET` says whether it is on, who switched it and when
 in the database. It needs a runner built with it, and does nothing on a Docker or Kubernetes runner
 after a run has started: those keep what the run began with.
 
+### Switching Antigravity off
+
+The Antigravity switch at the top of the Jobs page is on as a rule. While it is off, every agent
+treats Antigravity (`agy`, with its Gemini and its Claude models) as out of credit and runs on its
+next choice. An agent already running on it carries on; the next one to start does not, even in a
+step that was running before the switch. An agent with no other choice waits, as it does for credit,
+and tries again every 3 hours.
+
+The runner hears it with the run it is given and with each heartbeat, and keeps it in a file beside
+the seat locks (`off/agy` in `MACHINIST_SEAT_DIR`) that `machinist agent` reads. Antigravity's real
+credit is kept apart, so switching it on again doesn't forget that a quota ran out.
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/skip-agy     # off
+curl -X DELETE -H "Authorization: Bearer $TOKEN" $URL/api/v1/fleet/skip-agy  # on again
+```
+
+Scopes and storage are as for turbo mode. It needs a runner built with it, and does nothing on a
+Docker or Kubernetes runner.
+
 ### Drain PR queue mode
 
 The switch beside Turbo on the Jobs page. While it is on, a pipeline that hands out new work hands

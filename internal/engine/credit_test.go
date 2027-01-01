@@ -37,7 +37,7 @@ func TestOutOfCreditParksTheJobAndResumesWhenCreditIsBack(t *testing.T) {
 
 	now = now.Add(20 * time.Minute)
 	back := time.Date(2026, 12, 12, 18, 0, 0, 0, time.UTC)
-	said := "machinist: " + harness.CreditWaitError("implementer", back, nil)
+	said := "machinist: " + harness.CreditWaitError("implementer", back, "")
 	if err := e.Complete(t.Context(), req.RunID, protocol.Completion{
 		State:      tickets.RunFailed,
 		Error:      "step implement: exit status 75: " + said,

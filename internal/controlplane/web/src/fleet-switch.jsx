@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ListEnd, Zap } from "lucide-react";
 import { api, SignedOutError } from "./api.js";
 import { relativeTime } from "./display.jsx";
+import { HarnessMark } from "./harness-mark.jsx";
 
 const pollMillis = 10000;
 
@@ -20,9 +21,23 @@ export function DrainQueue(props) {
     what="Drain PR queue mode starts no new work: no tickets, gremlins or epic refactors. Jobs already on the board, their fixes and merge conflicts carry on." />;
 }
 
+// Antigravity is the harness's own switch: on as a rule, and the control plane
+// keeps whether it is switched off. While it is off, agents treat it as out of
+// credit. An agent already running on it carries on.
+export function Antigravity(props) {
+  return <FleetSwitch {...props} path="/api/v1/fleet/skip-agy" label="Antigravity" name="Antigravity" icon={AntigravityMark} turnsOff
+    what="While Antigravity is off, each new agent runs on its next choice, such as Claude, as when it is out of credit. Agents already running on it carry on." />;
+}
+
+function AntigravityMark(props) {
+  return <HarnessMark harness="agy" {...props} />;
+}
+
 // FleetSwitch is one switch for the whole fleet. A viewer sees it only while
-// it is on, and can't switch it.
-function FleetSwitch({ path, label, name, icon: Icon, what, canRun, onSwitched, onSignedOut }) {
+// it changes what the fleet does, and can't switch it. With turnsOff it stands
+// for something that runs as a rule: it shows On until someone switches it,
+// and the control plane's "on" means switched off.
+function FleetSwitch({ path, label, name, icon: Icon, what, turnsOff = false, canRun, onSwitched, onSignedOut }) {
   const [state, setState] = useState(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -62,11 +77,12 @@ function FleetSwitch({ path, label, name, icon: Icon, what, canRun, onSwitched, 
   }
 
   if (!state || (!canRun && !state.on)) return null;
-  const since = state.on && state.at ? ` On since ${relativeTime(state.at)}${state.by ? `, by ${state.by}` : ""}.` : "";
+  const since = state.on && state.at ? ` ${turnsOff ? "Off" : "On"} since ${relativeTime(state.at)}${state.by ? `, by ${state.by}` : ""}.` : "";
+  const shown = turnsOff ? !state.on : state.on;
   return <>
     {error && <span className="form-error" role="alert">{label} didn't switch: {error}</span>}
-    <button type="button" className="fleet-switch" role="switch" aria-checked={state.on} aria-label={name} title={`${what}${since}`} onClick={toggle} disabled={!canRun || sending}>
-      <Icon className="size-3.5" aria-hidden="true" />{label}<span className="fleet-switch-state">{state.on ? "On" : "Off"}</span>
+    <button type="button" className="fleet-switch" data-switched={state.on || undefined} role="switch" aria-checked={shown} aria-label={name} title={`${what}${since}`} onClick={toggle} disabled={!canRun || sending}>
+      <Icon className="size-3.5" aria-hidden="true" />{label}<span className="fleet-switch-state">{shown ? "On" : "Off"}</span>
     </button>
   </>;
 }

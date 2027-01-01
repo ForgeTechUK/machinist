@@ -54,6 +54,7 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request, tokenName string) 
 	}
 	run.Turbo = s.switchOn(r.Context(), tickets.SwitchTurbo)
 	run.Drain = s.switchOn(r.Context(), tickets.SwitchDrain)
+	run.SkipAgy = s.switchOn(r.Context(), tickets.SwitchSkipAgy)
 	writeJSON(w, http.StatusOK, run)
 }
 
@@ -347,7 +348,12 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, tokenName str
 	if err != nil {
 		fmt.Fprintf(s.log, "machinist: read the fleet's pause: %v\n", err)
 	}
-	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{Cancel: cancel, Park: pause != nil && pause.Mode == pauseSteps, Turbo: s.switchOn(r.Context(), tickets.SwitchTurbo)})
+	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{
+		Cancel:  cancel,
+		Park:    pause != nil && pause.Mode == pauseSteps,
+		Turbo:   s.switchOn(r.Context(), tickets.SwitchTurbo),
+		SkipAgy: s.switchOn(r.Context(), tickets.SwitchSkipAgy),
+	})
 }
 
 // stepCheckpoint keeps the state one of the runner's own running runs saved

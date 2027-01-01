@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS leader_leases (
 CREATE TABLE IF NOT EXISTS credit_leads (pool TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS fleet_turbo (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fleet_drain (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fleet_skip_agy (name TEXT PRIMARY KEY, switched_on INTEGER NOT NULL, switched_by TEXT NOT NULL, switched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions (
   id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, repo TEXT NOT NULL, decision TEXT NOT NULL, title TEXT NOT NULL,
   commands TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL, decided_at TEXT NOT NULL,

@@ -25,6 +25,9 @@ const (
 	// SwitchDrain is drain PR queue mode: a pipeline that hands out new work
 	// hands out none, so the pull requests already open can merge.
 	SwitchDrain FleetSwitch = "fleet_drain"
+	// SwitchSkipAgy switches Antigravity off: agents treat it as out of credit
+	// and run on their next choice.
+	SwitchSkipAgy FleetSwitch = "fleet_skip_agy"
 )
 
 // Switch reads a switch. One nobody has touched is off.

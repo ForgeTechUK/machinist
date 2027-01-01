@@ -92,6 +92,9 @@ type RunRequest struct {
 	// TurboNow, when set, says whether turbo mode is on now. A local runner
 	// sets it, and each step asks as it starts. It is never sent.
 	TurboNow func() bool `json:"-"`
+	// SkipAgy says a person had switched Antigravity off when the control plane
+	// gave the run out. The runner keeps it for the machine (harness.SetOff).
+	SkipAgy bool `json:"skip_agy,omitempty"`
 	// Drain says drain PR queue mode was on when the control plane gave the run
 	// out. Every step of the run sees the same answer, in DrainEnv.
 	Drain bool `json:"drain,omitempty"`

@@ -255,11 +255,11 @@ func SeatWaitError(agent string, until time.Time) string {
 }
 
 // CreditWaitError is the error of a step that parked because every harness
-// its agent may run on is out of credit until Until.
-func CreditWaitError(agent string, until time.Time, out map[string]time.Time) string {
+// its agent may run on is out of credit until Until. why is OutWhy's.
+func CreditWaitError(agent string, until time.Time, why string) string {
 	line := fmt.Sprintf("agent %s is %s%s", agent, creditWait, until.UTC().Format(time.RFC3339))
-	if len(out) > 0 {
-		line += " (" + OutLine(out) + ")"
+	if why != "" {
+		line += " (" + why + ")"
 	}
 	return line
 }
@@ -343,9 +343,16 @@ func MarkOut(dir, harnessName string, until time.Time) error {
 // OutUntil reports when a step may try the credit pool again, if it is out
 // now: when its credit comes back, or recheckAfter the mark was made if that
 // is sooner.
+//
+// A pool whose harness a person switched off (SetOff) is out too. It is always
+// recheckAfter away, the furthest a mark reads, so a step that waits for it
+// and for a pool's credit tries again when the credit is back.
 func OutUntil(dir, harnessName string) (time.Time, bool) {
 	if !harnessMarker.MatchString(harnessName) {
 		return time.Time{}, false
+	}
+	if name, _, _ := strings.Cut(harnessName, "-"); isOff(dir, name) {
+		return now().Add(recheckAfter), true
 	}
 	body, err := os.ReadFile(filepath.Join(creditDir(dir), harnessName))
 	if err != nil {
@@ -365,7 +372,7 @@ func OutUntil(dir, harnessName string) (time.Time, bool) {
 }
 
 // OutNow lists every harness that is out of credit now, with when a step may
-// try it again.
+// try it again. One that is switched off is not listed: see Off.
 func OutNow(dir string) map[string]time.Time {
 	entries, err := os.ReadDir(creditDir(dir))
 	if err != nil {
@@ -373,6 +380,9 @@ func OutNow(dir string) map[string]time.Time {
 	}
 	out := map[string]time.Time{}
 	for _, entry := range entries {
+		if name, _, _ := strings.Cut(entry.Name(), "-"); isOff(dir, name) {
+			continue
+		}
 		if until, ok := OutUntil(dir, entry.Name()); ok {
 			out[entry.Name()] = until
 		}
